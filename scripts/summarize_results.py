@@ -9,6 +9,12 @@ import sys
 import numpy as np
 import pandas as pd
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from benchmarks.literature_baselines import SRBENCH_MODERN_CONTEXT_TABLE, cite, render_bibliography
+
 
 def _md_table(headers: list[str], rows: list[list[str]], align: list[str] | None = None) -> str:
     if align is None:
@@ -107,6 +113,7 @@ def summarize_blackbox(result_path: Path, baseline_path: Path | None, label: str
         )
     )
     lines.append("")
+    lines.extend(_modern_srbench_context_lines())
     return "\n".join(lines)
 
 
@@ -247,7 +254,38 @@ def summarize_groundtruth(result_path: Path, baseline_path: Path | None, label: 
         )
         lines.append("")
 
+    lines.extend(_modern_srbench_context_lines())
     return "\n".join(lines)
+
+
+def _modern_srbench_context_lines() -> list[str]:
+    bib = render_bibliography(
+        [
+            "srbench2021",
+            "operon2020",
+            "udsr2022",
+            "pysr2023",
+            "rilsrols2023",
+            "tpsr2023",
+            "gecco2022",
+            "parfam2025",
+            "eggp2025",
+            "srbench2025",
+        ]
+    )
+    return [
+        f"### Contemporary Literature Context (2020-2025, beyond original {cite('srbench2021')} feather baselines)",
+        "",
+        "> **Protocol note**: Rows in the primary table above are computed directly from identical PMLB / Feynman / Strogatz splits in `results/*.feather` (10 random seeds per dataset). The reference table below summarizes additional post-2021 methods reported in peer-reviewed SRBench literature alongside their typical compute budgets.",
+        "",
+        _md_table(
+            ["Published Method", "BBox Med $R^2$ / Rank", "Typical Size", "GT Clean / Noise=0.1", "Typical Compute Budget", "Reference"],
+            SRBENCH_MODERN_CONTEXT_TABLE,
+            ["---", "---", "---", "---", "---", "---"],
+        ),
+        "",
+        bib,
+    ]
 
 
 def main() -> int:
@@ -257,6 +295,7 @@ def main() -> int:
     parser.add_argument("--baseline", type=Path, default=None)
     parser.add_argument("--label", type=str, default="SRBench")
     parser.add_argument("--summary-file", type=Path, default=None)
+    parser.add_argument("--report-out", type=Path, default=None, help="Optional standalone Markdown report file")
     args = parser.parse_args()
 
     if args.mode == "blackbox":
@@ -265,6 +304,9 @@ def main() -> int:
         md = summarize_groundtruth(args.result, args.baseline, args.label)
 
     print(md)
+    if args.report_out is not None:
+        args.report_out.parent.mkdir(parents=True, exist_ok=True)
+        args.report_out.write_text(md + "\n", encoding="utf-8")
     if args.summary_file is not None:
         args.summary_file.parent.mkdir(parents=True, exist_ok=True)
         with args.summary_file.open("a", encoding="utf-8") as fh:

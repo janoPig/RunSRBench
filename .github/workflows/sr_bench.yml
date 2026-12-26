@@ -18,24 +18,20 @@ on:
         type: string
         default: constructive3
       regressor:
-        description: SRBench method name
+        description: Base regressor family (time_limit is appended automatically as <regressor>_<time_limit>, e.g. HROCH2_10s)
         required: true
         type: choice
-        default: HROCH2_1s
+        default: HROCH2
         options:
-          - HROCH2_1s
-          - HROCH2_10s
-          - HROCH2_1m
-          - HROCH2_5m
-          - HROCH_1s
-          - HROCH_10s
-          - HROCH_1m
-          - HROCH_5m
-          - RILS-ROLS_1s
-          - RILS-ROLS_10s
-          - RILS-ROLS_1m
-          - RILS-ROLS_5m
+          - HROCH2
+          - HROCH
+          - RILS-ROLS
           - RILS-ROLS_1MOPS
+      time_limit:
+        description: Time limit per fit (e.g. 0.5s, 1s, 10s, 30s, 1m, 5m — ignored for RILS-ROLS_1MOPS)
+        required: true
+        type: string
+        default: "1s"
       suite:
         description: Benchmark suite to run
         required: true
@@ -79,9 +75,25 @@ jobs:
   # Private repositories and tokens are NEVER accessed or stored in this job or in Actions cache.
   prepare_public_env:
     runs-on: ubuntu-24.04
+    outputs:
+      method_name: ${{ steps.resolve-method.outputs.method_name }}
+      time_arg: ${{ steps.resolve-method.outputs.time_arg }}
     steps:
       - name: Checkout RunSRBench
         uses: actions/checkout@v4
+
+      - name: Resolve parameterized SRBench method name
+        id: resolve-method
+        run: |
+          if [ "${{ inputs.regressor }}" = "RILS-ROLS_1MOPS" ]; then
+            TIME_ARG=""
+          else
+            TIME_ARG="${{ inputs.time_limit }}"
+          fi
+          METHOD_NAME="$(python3 scripts/prepare_srbench.py --regressor "${{ inputs.regressor }}" --time-limit "${TIME_ARG}" --print-method-name)"
+          echo "method_name=${METHOD_NAME}" >> "$GITHUB_OUTPUT"
+          echo "time_arg=${TIME_ARG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved SRBench method: ${METHOD_NAME}"
 
       - name: Set up Python ${{ env.PYTHON_VERSION }}
         id: setup-python
@@ -165,7 +177,10 @@ jobs:
 
       - name: Prepare SRBench methods and patches
         run: |
-          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py \
+            "${CACHE_ROOT}/srbench" methods \
+            --regressor "${{ inputs.regressor }}" \
+            --time-limit "${{ needs.prepare_public_env.outputs.time_arg }}"
 
       - name: Install target repository at requested commit
         env:
@@ -193,7 +208,7 @@ jobs:
           python analyze.py "${CACHE_ROOT}/pmlb/datasets" \
             -n_trials 1 \
             -starting_seed "${SEED}" \
-            -ml "${{ inputs.regressor }}" \
+            -ml "${{ needs.prepare_public_env.outputs.method_name }}" \
             -results "${RUNNER_TEMP}/results_blackbox" \
             -skip_tuning \
             --local \
@@ -232,7 +247,10 @@ jobs:
 
       - name: Prepare SRBench patches
         run: |
-          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py \
+            "${CACHE_ROOT}/srbench" methods \
+            --regressor "${{ inputs.regressor }}" \
+            --time-limit "${{ needs.prepare_public_env.outputs.time_arg }}"
 
       - name: Download Black-Box raw results
         uses: actions/download-artifact@v4
@@ -257,7 +275,8 @@ jobs:
             --mode blackbox \
             --result "${RUNNER_TEMP}/bbox_out/black-box_results.feather" \
             --baseline results/black-box_results.feather \
-            --label "${{ inputs.regressor }} @ ${{ inputs.commit }}" \
+            --label "${{ needs.prepare_public_env.outputs.method_name }} @ ${{ inputs.commit }}" \
+            --report-out "${RUNNER_TEMP}/bbox_out/SRBENCH_BLACKBOX_REPORT.md" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
 
           if [ "${{ inputs.run_notebooks }}" = "true" ]; then
@@ -270,7 +289,7 @@ jobs:
       - name: Upload Black-Box feather result and figures
         uses: actions/upload-artifact@v4
         with:
-          name: bbox_result_${{ inputs.regressor }}
+          name: bbox_result_${{ needs.prepare_public_env.outputs.method_name }}
           path: ${{ runner.temp }}/bbox_out
           if-no-files-found: error
 
@@ -314,7 +333,10 @@ jobs:
 
       - name: Prepare SRBench methods and patches
         run: |
-          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py \
+            "${CACHE_ROOT}/srbench" methods \
+            --regressor "${{ inputs.regressor }}" \
+            --time-limit "${{ needs.prepare_public_env.outputs.time_arg }}"
 
       - name: Install target repository at requested commit
         env:
@@ -345,7 +367,7 @@ jobs:
               -results "${RUNNER_TEMP}/results_sym_data" \
               -n_trials 1 \
               -starting_seed "${SEED}" \
-              -ml "${{ inputs.regressor }}" \
+              -ml "${{ needs.prepare_public_env.outputs.method_name }}" \
               --local \
               -target_noise "${TN}" \
               -sym_data \
@@ -399,7 +421,10 @@ jobs:
 
       - name: Prepare SRBench patches
         run: |
-          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py \
+            "${CACHE_ROOT}/srbench" methods \
+            --regressor "${{ inputs.regressor }}" \
+            --time-limit "${{ needs.prepare_public_env.outputs.time_arg }}"
 
       - name: Download Ground-Truth raw results (seed ${{ matrix.seed }})
         uses: actions/download-artifact@v4
@@ -426,7 +451,7 @@ jobs:
                 "${prefix}*" \
                 -results "${RUNNER_TEMP}/results_sym_data" \
                 -target_noise "${TN}" \
-                -ml "${{ inputs.regressor }}" \
+                -ml "${{ needs.prepare_public_env.outputs.method_name }}" \
                 --local \
                 -sym_data \
                 -n_trials 1 \
@@ -468,7 +493,10 @@ jobs:
 
       - name: Prepare SRBench patches
         run: |
-          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py \
+            "${CACHE_ROOT}/srbench" methods \
+            --regressor "${{ inputs.regressor }}" \
+            --time-limit "${{ needs.prepare_public_env.outputs.time_arg }}"
 
       - name: Download SymPy assessment results
         uses: actions/download-artifact@v4
@@ -493,7 +521,8 @@ jobs:
             --mode groundtruth \
             --result "${RUNNER_TEMP}/gt_out/ground-truth_results.feather" \
             --baseline results/ground-truth_results.feather \
-            --label "${{ inputs.regressor }} @ ${{ inputs.commit }}" \
+            --label "${{ needs.prepare_public_env.outputs.method_name }} @ ${{ inputs.commit }}" \
+            --report-out "${RUNNER_TEMP}/gt_out/SRBENCH_GROUNDTRUTH_REPORT.md" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
 
           if [ "${{ inputs.run_notebooks }}" = "true" ]; then
@@ -506,6 +535,6 @@ jobs:
       - name: Upload Ground-Truth feather result and figures
         uses: actions/upload-artifact@v4
         with:
-          name: gt_result_${{ inputs.regressor }}
+          name: gt_result_${{ needs.prepare_public_env.outputs.method_name }}
           path: ${{ runner.temp }}/gt_out
           if-no-files-found: error

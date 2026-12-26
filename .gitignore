@@ -3,6 +3,7 @@ __pycache__/
 .ipynb_checkpoints/
 figs/
 results_new/
+results_benchmarks/
 results/results_black-box_summary.csv.gz
 results/symbolic_dataset_results_sum.csv.gz
 results/ground-truth_solns.feather
