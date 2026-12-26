@@ -374,6 +374,7 @@ def eval_srsd_task(
 
     n_feat = X_tr.shape[1]
     feat_names = [f"x{i}" for i in range(n_feat)]
+    print(f"[srsd] fit {task['tier']} dummy={int(bool(task['is_dummy']))} {task['eq_id']} (shape={X_tr.shape})", flush=True)
 
     t0 = time.perf_counter()
     with warnings.catch_warnings():
