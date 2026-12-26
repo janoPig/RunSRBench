@@ -157,6 +157,19 @@ def eval_one(
 
     rows: list[dict] = []
     for alg_name, est in models:
+        if alg_name.startswith("HROCH2"):
+            fp_info = ""
+            if sys.platform.startswith("linux"):
+                try:
+                    import ctypes, ctypes.util
+                    libm = ctypes.CDLL(ctypes.util.find_library("m") or "libm.so.6")
+                    libm.fegetexcept.restype = ctypes.c_int
+                    mask = libm.fegetexcept()
+                    if mask:
+                        fp_info = f", fegetexcept=0x{mask:x}"
+                except Exception:
+                    pass
+            print(f"[digen] fit {name} seed={seed} ({alg_name}, shape={X_tr.shape}{fp_info})", flush=True)
         t0 = time.perf_counter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
