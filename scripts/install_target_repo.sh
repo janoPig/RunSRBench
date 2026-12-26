@@ -60,6 +60,7 @@ if [[ "${REPO_URL,,}" == *"/hroch2"* ]]; then
         BUILD_DIR="$TMP_DIR/build"
         cmake -S "$SRC_DIR/prototype3" -B "$BUILD_DIR" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-Wno-free-nonheap-object" \
             -DHROCH2_BUILD_SHARED=ON
         cmake --build "$BUILD_DIR" --target hroch2 -j "$(nproc)"
         cp -f "$BUILD_DIR/libhroch2.so" "$SRC_DIR/python/hroch2/libhroch2.so"
