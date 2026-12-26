@@ -1,11 +1,14 @@
+import json
+import os
 from hroch2 import SymbolicRegressor as HROCH2_5m
 from symbolic_utils import complexity as cplx
 import sympy as sp
 
+_extra = json.loads(os.environ.get('HROCH2_PARAMS_JSON', '{}') or '{}')
 
 # Create the pipeline for the model
 eval_kwargs = {'scale_x': False, 'scale_y': False}
-est = HROCH2_5m(time_limit=300.0, num_threads=1)
+est = HROCH2_5m(time_limit=300.0, num_threads=1, **_extra)
 
 
 def model(est):
