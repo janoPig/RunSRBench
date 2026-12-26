@@ -4,399 +4,458 @@ on:
   workflow_dispatch:
     inputs:
       repository:
-          required: true
-          type: choice
-          options: 
+        description: Target regressor repository URL
+        required: true
+        type: choice
+        default: https://github.com/janoPig/hroch2.git
+        options:
+          - https://github.com/janoPig/hroch2.git
           - https://github.com/janoPig/HROCH.git
           - https://github.com/janoPig/rils-rols.git
       commit:
-          required: true
-          type: string 
+        description: Branch, tag, or commit SHA (full or short)
+        required: true
+        type: string
+        default: constructive3
       regressor:
+        description: SRBench method name
         required: true
         type: choice
-        options: 
-        - HROCH_1s
-        - HROCH_10s
-        - HROCH_1m
-        - HROCH_5m
-        - RILS-ROLS_1s
-        - RILS-ROLS_10s
-        - RILS-ROLS_1m
-        - RILS-ROLS_5m
-        - RILS-ROLS_1MOPS
+        default: HROCH2_1s
+        options:
+          - HROCH2_1s
+          - HROCH2_10s
+          - HROCH2_1m
+          - HROCH2_5m
+          - HROCH_1s
+          - HROCH_10s
+          - HROCH_1m
+          - HROCH_5m
+          - RILS-ROLS_1s
+          - RILS-ROLS_10s
+          - RILS-ROLS_1m
+          - RILS-ROLS_5m
+          - RILS-ROLS_1MOPS
+      suite:
+        description: Benchmark suite to run
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - blackbox
+          - groundtruth
+      rebuild_native:
+        description: Compile libhroch2.so from the commit C++ source (recommended for hroch2)
+        required: false
+        type: boolean
+        default: true
+      smoke_test:
+        description: Run only seed 0 / noise 0 on 3 datasets to verify the pipeline quickly
+        required: false
+        type: boolean
+        default: false
 
-env: 
-  CACHE_NUMBER: 0
-defaults:
-  run:
-    shell: bash
-    working-directory: /home/runner/work/
-  
+permissions:
+  contents: read
+
+env:
+  CACHE_VERSION: v1
+  CACHE_ROOT: /home/runner/work/srbench_cache
+  PYTHON_VERSION: "3.11"
+
 jobs:
-  cache_env:
-    runs-on: ubuntu-20.04
+  # Builds and caches ONLY public assets (PMLB datasets, srbench repo, base Python venv).
+  # Private repositories and tokens are NEVER accessed or stored in this job or in Actions cache.
+  prepare_public_env:
+    runs-on: ubuntu-24.04
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
-        with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Cache pmlb
-        uses: actions/cache@v2
+      - name: Cache PMLB datasets
+        id: cache-pmlb
+        uses: actions/cache@v4
         with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
-        
-      - name: Install SRBench
-        env:
-          REPO: ${{ github.event.inputs.repository }}@${{ github.event.inputs.commit }}
-        if: steps.cache.outputs.cache-hit != 'true'
+          path: ${{ env.CACHE_ROOT }}/pmlb
+          key: pmlb-${{ env.CACHE_VERSION }}
+
+      - name: Cache SRBench and public Python venv
+        id: cache-base
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Download PMLB datasets
+        if: steps.cache-pmlb.outputs.cache-hit != 'true'
         run: |
-                echo "Install SRBench"
-                pwd
-                # clone pmlb
-                #git clone https://github.com/janoPig/pmlb.git
-                #cd pmlb
-                #git lfs pull
-                #cd ..
-                
-                wget https://huggingface.co/datasets/janoPig/pmlb/resolve/main/master.zip
-                unzip master.zip
-                mv pmlb_master pmlb
+          mkdir -p "${CACHE_ROOT}"
+          curl -fsSL -o "${RUNNER_TEMP}/pmlb_master.zip" \
+            https://huggingface.co/datasets/janoPig/pmlb/resolve/main/master.zip
+          unzip -q "${RUNNER_TEMP}/pmlb_master.zip" -d "${RUNNER_TEMP}"
+          rm -rf "${CACHE_ROOT}/pmlb"
+          mv "${RUNNER_TEMP}/pmlb_master" "${CACHE_ROOT}/pmlb"
+          rm -f "${RUNNER_TEMP}/pmlb_master.zip"
 
-                # clone srbench
-                mkdir srbench
-                cd srbench
-                git clone --branch git_workflow --depth 1 https://github.com/janoPig/srbench.git
-                cd srbench
-
-                # current branch
-                line_old='git+https://github.com/BRANCH_PLACEHOLDER'
-                line_new=$(echo "git+$REPO")
-                sed -i "s%$line_old%$line_new%g" environment.yml
-
-                # install enviroment
-                # source /usr/share/miniconda/bin/activate
-                conda env create -f environment.yml
+      - name: Clone SRBench and build public venv
+        if: steps.cache-base.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${CACHE_ROOT}"
+          rm -rf "${CACHE_ROOT}/srbench" "${CACHE_ROOT}/venv"
+          git clone --branch git_workflow --depth 1 \
+            https://github.com/janoPig/srbench.git "${CACHE_ROOT}/srbench"
+          python -m venv "${CACHE_ROOT}/venv"
+          "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
+          "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
   bbox_matrix:
-    needs: cache_env
+    needs: prepare_public_env
+    if: inputs.suite == 'all' || inputs.suite == 'blackbox'
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        seed: [0, 1, 2, 3, 4, 5, 6, 7 , 8, 9]
+        seed: ${{ fromJSON(inputs.smoke_test && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]') }}
     env:
-      SEED:  ${{ matrix.seed }}
-      
-    runs-on: ubuntu-20.04
+      SEED: ${{ matrix.seed }}
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Restore PMLB datasets (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
-        
-      - name: Cache pmlb
-        uses: actions/cache@v2
+          path: ${{ env.CACHE_ROOT }}/pmlb
+          key: pmlb-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
+
+      - name: Restore SRBench and public venv (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
-
-      - name: BBox experiment
-        run: |
-                echo "BBox experiment"
-                pwd
-                mkdir -p output/output
-
-                # install enviroment
-                source /usr/share/miniconda/bin/activate
-                conda activate srbench
-
-                cd srbench/srbench/experiment
-
-                # black-box experiment
-                python analyze.py ../../../pmlb/datasets -n_trials 1 -starting_seed $SEED -ml ${{ github.event.inputs.regressor }} -results ../results_blackbox -skip_tuning --local -n_jobs 2 -job_limit 100000
-                
-                mv ../results_blackbox ../../../output/output/
-
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: bbox_experiment
           path: |
-            /home/runner/work/output
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare SRBench methods and patches
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+
+      - name: Install target repository at requested commit
+        env:
+          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
+        run: |
+          chmod +x scripts/install_target_repo.sh
+          ./scripts/install_target_repo.sh \
+            "${{ inputs.repository }}" \
+            "${{ inputs.commit }}" \
+            "${CACHE_ROOT}/venv/bin/python" \
+            "${{ inputs.rebuild_native }}"
+
+      - name: Run Black-Box experiment (seed ${{ matrix.seed }})
+        run: |
+          export PATH="${CACHE_ROOT}/venv/bin:${PATH}"
+          export OMP_NUM_THREADS=1
+          export OPENBLAS_NUM_THREADS=1
+          export MKL_NUM_THREADS=1
+          JOB_LIMIT="${{ inputs.smoke_test && '3' || '100000' }}"
+          JOBS="$(nproc)"
+          mkdir -p "${RUNNER_TEMP}/results_blackbox"
+          cd "${CACHE_ROOT}/srbench/experiment"
+          python analyze.py "${CACHE_ROOT}/pmlb/datasets" \
+            -n_trials 1 \
+            -starting_seed "${SEED}" \
+            -ml "${{ inputs.regressor }}" \
+            -results "${RUNNER_TEMP}/results_blackbox" \
+            -skip_tuning \
+            --local \
+            -n_jobs "${JOBS}" \
+            -job_limit "${JOB_LIMIT}"
+
+      - name: Upload Black-Box raw results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bbox_experiment_s${{ matrix.seed }}
+          path: ${{ runner.temp }}/results_blackbox
+          if-no-files-found: error
+
   bbox_postprocessing:
     needs: bbox_matrix
-    runs-on: ubuntu-20.04
+    if: inputs.suite == 'all' || inputs.suite == 'blackbox'
+    runs-on: ubuntu-24.04
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
-        with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
-        
-      - name: Cache pmlb
-        uses: actions/cache@v2
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Restore SRBench and public venv (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
-
-      - name: Download result
-        uses: actions/download-artifact@v3
-        with:
-          name: bbox_experiment
-      - name: BBox postprocess
-        run: |
-                  echo "BBox postprocess"
-                  pwd
-                  ls
-                  mkdir -p output2/output
-
-                  # install enviroment
-                  source /usr/share/miniconda/bin/activate
-                  conda activate srbench
-
-                  cd srbench/srbench
-                  mv $GITHUB_WORKSPACE/output/results_blackbox .
-                  cd postprocessing
-
-                  python collate_blackbox_results.py ../results_blackbox
-                  mv ../results/black-box_results.feather ../../../output2/output/
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: bbox_result
           path: |
-            /home/runner/work/output2
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare SRBench patches
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+
+      - name: Download Black-Box raw results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bbox_experiment_s*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results_blackbox
+
+      - name: Collate Black-Box results
+        run: |
+          export PATH="${CACHE_ROOT}/venv/bin:${PATH}"
+          cd "${CACHE_ROOT}/srbench/postprocessing"
+          python collate_blackbox_results.py "${RUNNER_TEMP}/results_blackbox"
+          mkdir -p "${RUNNER_TEMP}/bbox_out"
+          cp "${CACHE_ROOT}/srbench/results/black-box_results.feather" "${RUNNER_TEMP}/bbox_out/"
+
+      - name: Upload Black-Box feather result
+        uses: actions/upload-artifact@v4
+        with:
+          name: bbox_result_${{ inputs.regressor }}
+          path: ${{ runner.temp }}/bbox_out/black-box_results.feather
+          if-no-files-found: error
+
   gt_matrix:
-    needs: cache_env
+    needs: prepare_public_env
+    if: inputs.suite == 'all' || inputs.suite == 'groundtruth'
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        seed: [0, 1, 2, 3, 4, 5, 6, 7 , 8, 9]
-        noise: [0, 0.001, 0.01, 0.1]
+        seed: ${{ fromJSON(inputs.smoke_test && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]') }}
+        noise: ${{ fromJSON(inputs.smoke_test && '[0]' || '[0, 0.001, 0.01, 0.1]') }}
     env:
-      SEED:  ${{ matrix.seed }}
-      TN:  ${{ matrix.noise }}
-      
-    runs-on: ubuntu-20.04
+      SEED: ${{ matrix.seed }}
+      TN: ${{ matrix.noise }}
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
-        with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
-        
-      - name: Cache pmlb
-        uses: actions/cache@v2
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Restore PMLB datasets (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
+          path: ${{ env.CACHE_ROOT }}/pmlb
+          key: pmlb-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
 
-      - name: GT experiment
-        run: |
-                echo "GT experiment"
-                pwd
-                mkdir -p output/output
-
-                # install enviroment
-                source /usr/share/miniconda/bin/activate
-                conda activate srbench
-                
-                cd srbench/srbench/experiment
-
-                # submit the ground-truth dataset experiment. 
-                for data in "../../../pmlb/datasets/strogatz_" "../../../pmlb/datasets/feynman_" ; do # feynman and strogatz datasets
-                    python analyze.py \
-                        $data"*" \
-                        -results ../results_sym_data \
-                        -n_trials 1 \
-                        -starting_seed $SEED \
-                        -ml ${{ github.event.inputs.regressor }} \
-                        --local \
-                        -target_noise $TN \
-                        -sym_data \
-                        -job_limit 100000 \
-                        -skip_tuning \
-                        -n_jobs 2
-                    if [ $? -gt 0 ] ; then
-                        break
-                    fi
-                done
-                
-                mv ../results_sym_data ../../../output/output/
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v3
+      - name: Restore SRBench and public venv (read-only)
+        uses: actions/cache/restore@v4
         with:
-          name: gt_experiment_${{ matrix.seed }}
           path: |
-            /home/runner/work/output
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare SRBench methods and patches
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+
+      - name: Install target repository at requested commit
+        env:
+          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
+        run: |
+          chmod +x scripts/install_target_repo.sh
+          ./scripts/install_target_repo.sh \
+            "${{ inputs.repository }}" \
+            "${{ inputs.commit }}" \
+            "${CACHE_ROOT}/venv/bin/python" \
+            "${{ inputs.rebuild_native }}"
+
+      - name: Run Ground-Truth experiment (seed ${{ matrix.seed }}, noise ${{ matrix.noise }})
+        run: |
+          export PATH="${CACHE_ROOT}/venv/bin:${PATH}"
+          export OMP_NUM_THREADS=1
+          export OPENBLAS_NUM_THREADS=1
+          export MKL_NUM_THREADS=1
+          JOB_LIMIT="${{ inputs.smoke_test && '3' || '100000' }}"
+          JOBS="$(nproc)"
+          mkdir -p "${RUNNER_TEMP}/results_sym_data"
+          cd "${CACHE_ROOT}/srbench/experiment"
+          for prefix in "${CACHE_ROOT}/pmlb/datasets/strogatz_" "${CACHE_ROOT}/pmlb/datasets/feynman_"; do
+            python analyze.py \
+              "${prefix}*" \
+              -results "${RUNNER_TEMP}/results_sym_data" \
+              -n_trials 1 \
+              -starting_seed "${SEED}" \
+              -ml "${{ inputs.regressor }}" \
+              --local \
+              -target_noise "${TN}" \
+              -sym_data \
+              -job_limit "${JOB_LIMIT}" \
+              -skip_tuning \
+              -n_jobs "${JOBS}"
+          done
+
+      - name: Upload Ground-Truth raw results
+        uses: actions/upload-artifact@v4
+        with:
+          name: gt_experiment_s${{ matrix.seed }}_n${{ matrix.noise }}
+          path: ${{ runner.temp }}/results_sym_data
+          if-no-files-found: error
+
   gt_sympy:
     needs: gt_matrix
+    if: inputs.suite == 'all' || inputs.suite == 'groundtruth'
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        seed: [0, 1, 2, 3, 4, 5, 6, 7 , 8, 9]
+        seed: ${{ fromJSON(inputs.smoke_test && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]') }}
     env:
-      SEED:  ${{ matrix.seed }}
-    runs-on: ubuntu-20.04
+      SEED: ${{ matrix.seed }}
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
-        with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
-        
-      - name: Cache pmlb
-        uses: actions/cache@v2
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Restore PMLB datasets (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
+          path: ${{ env.CACHE_ROOT }}/pmlb
+          key: pmlb-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
 
-      - name: Download result
-        uses: actions/download-artifact@v3
+      - name: Restore SRBench and public venv (read-only)
+        uses: actions/cache/restore@v4
         with:
-          name: gt_experiment_${{ matrix.seed }}
-      - name: GT sympy
-        run: |
-                echo "GT sympy"
-                pwd
-                ls
-                mkdir -p output2/output
-
-                cd srbench/srbench
-                mv $GITHUB_WORKSPACE/output/results_sym_data .
-
-                # install enviroment
-                source /usr/share/miniconda/bin/activate
-                conda activate srbench
-                
-                cd experiment
-                
-                # assess the ground-truth models that were produced using sympy
-                for data in "../../../pmlb/datasets/strogatz_" "../../../pmlb/datasets/feynman_" ; do # feynman and strogatz datasets
-                    for TN in 0 0.001 0.01 0.1; do # noise levels
-                        python analyze.py \
-                            -script assess_symbolic_model \
-                            $data"*" \
-                            -results ../results_sym_data \
-                            -target_noise $TN \
-                            -ml ${{ github.event.inputs.regressor }} \
-                            --local \
-                            -sym_data \
-                            -n_trials 1 \
-                            -starting_seed $SEED \
-                            -job_limit 100000 \
-                            -n_jobs 2
-                        if [ $? -gt 0 ] ; then
-                            break
-                        fi
-                    done
-                done
-                
-                mv ../results_sym_data ../../../output2/output/
-
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: gt_sympy
           path: |
-            /home/runner/work/output2
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare SRBench patches
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+
+      - name: Download Ground-Truth raw results (seed ${{ matrix.seed }})
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gt_experiment_s${{ matrix.seed }}_n*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results_sym_data
+
+      - name: Assess symbolic equivalence with SymPy (seed ${{ matrix.seed }})
+        run: |
+          export PATH="${CACHE_ROOT}/venv/bin:${PATH}"
+          JOB_LIMIT="${{ inputs.smoke_test && '3' || '100000' }}"
+          JOBS="$(nproc)"
+          if [ "${{ inputs.smoke_test }}" = "true" ]; then
+            NOISES="0"
+          else
+            NOISES="0 0.001 0.01 0.1"
+          fi
+          cd "${CACHE_ROOT}/srbench/experiment"
+          for prefix in "${CACHE_ROOT}/pmlb/datasets/strogatz_" "${CACHE_ROOT}/pmlb/datasets/feynman_"; do
+            for TN in ${NOISES}; do
+              python analyze.py \
+                -script assess_symbolic_model \
+                "${prefix}*" \
+                -results "${RUNNER_TEMP}/results_sym_data" \
+                -target_noise "${TN}" \
+                -ml "${{ inputs.regressor }}" \
+                --local \
+                -sym_data \
+                -n_trials 1 \
+                -starting_seed "${SEED}" \
+                -job_limit "${JOB_LIMIT}" \
+                -n_jobs "${JOBS}"
+            done
+          done
+
+      - name: Upload SymPy assessment results
+        uses: actions/upload-artifact@v4
+        with:
+          name: gt_sympy_s${{ matrix.seed }}
+          path: ${{ runner.temp }}/results_sym_data
+          if-no-files-found: error
+
   gt_postprocessing:
     needs: gt_sympy
-    runs-on: ubuntu-20.04
+    if: inputs.suite == 'all' || inputs.suite == 'groundtruth'
+    runs-on: ubuntu-24.04
     steps:
-      - name: Cache conda
-        uses: actions/cache@v2
+      - name: Checkout RunSRBench
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        id: setup-python
+        uses: actions/setup-python@v5
         with:
-          path:  /usr/share/miniconda/envs/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: cache
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Cache srbench
-        uses: actions/cache@v2
+      - name: Restore SRBench and public venv (read-only)
+        uses: actions/cache/restore@v4
         with:
-          path: /home/runner/work/srbench
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: srbench
-        
-      - name: Cache pmlb
-        uses: actions/cache@v2
-        with:
-          path: /home/runner/work/pmlb
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{ github.event.inputs.repository }}-${{ github.event.inputs.commit }}
-        id: pmlb
-
-      - name: Download result
-        uses: actions/download-artifact@v3
-        with:
-          name: gt_sympy
-      - name: GT postprocess
-        run: |
-                echo "GT postprocess"
-                pwd
-                ls
-                mkdir -p output2/output
-
-                cd srbench/srbench
-                mv $GITHUB_WORKSPACE/output/results_sym_data .
-
-                # install enviroment
-                source /usr/share/miniconda/bin/activate
-                conda activate srbench
-                
-                cd postprocessing
-
-                python collate_groundtruth_results.py ../results_sym_data
-                mv ../results/ground-truth_results.feather ../../../output2/output/
-
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: gt_result
           path: |
-            /home/runner/work/output2
+            ${{ env.CACHE_ROOT }}/srbench
+            ${{ env.CACHE_ROOT }}/venv
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare SRBench patches
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/prepare_srbench.py "${CACHE_ROOT}/srbench" methods
+
+      - name: Download SymPy assessment results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gt_sympy_s*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results_sym_data
+
+      - name: Collate Ground-Truth results
+        run: |
+          export PATH="${CACHE_ROOT}/venv/bin:${PATH}"
+          cd "${CACHE_ROOT}/srbench/postprocessing"
+          python collate_groundtruth_results.py "${RUNNER_TEMP}/results_sym_data"
+          mkdir -p "${RUNNER_TEMP}/gt_out"
+          cp "${CACHE_ROOT}/srbench/results/ground-truth_results.feather" "${RUNNER_TEMP}/gt_out/"
+
+      - name: Upload Ground-Truth feather result
+        uses: actions/upload-artifact@v4
+        with:
+          name: gt_result_${{ inputs.regressor }}
+          path: ${{ runner.temp }}/gt_out/ground-truth_results.feather
+          if-no-files-found: error
