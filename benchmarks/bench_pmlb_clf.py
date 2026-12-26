@@ -215,9 +215,8 @@ def main() -> int:
         datasets = bins + mcs
         seeds = seeds[:1]
 
-    datasets = shard_items(datasets, args.shard, args.num_shards)
-    tasks = [(name, path, seed) for name, path, _ in datasets for seed in seeds]
-    print(f"[pmlb_clf] Running {len(tasks)} tasks across {len(datasets)} datasets (shard {args.shard}/{args.num_shards})")
+    tasks = shard_items([(name, path, seed) for name, path, _ in datasets for seed in seeds], args.shard, args.num_shards)
+    print(f"[pmlb_clf] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, n_jobs={args.n_jobs})")
 
     nested = Parallel(n_jobs=args.n_jobs)(
         delayed(eval_pmlb_dataset)(

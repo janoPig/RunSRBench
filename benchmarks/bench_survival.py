@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import RidgeCV
 from sklearn.model_selection import train_test_split
@@ -20,7 +21,14 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benchmarks.common import harrell_c_index, load_extra_params, parse_time_limit, safe_download, save_records
+from benchmarks.common import (
+    harrell_c_index,
+    load_extra_params,
+    parse_time_limit,
+    safe_download,
+    save_records,
+    shard_items,
+)
 
 SURVIVAL_SPECS = [
     {
@@ -120,13 +128,13 @@ def make_synthetic_survival() -> list[tuple[str, np.ndarray, np.ndarray, np.ndar
     return out
 
 
-def eval_survival_case(
+def eval_survival_task(
     cid: str,
     X: np.ndarray,
     t_arr: np.ndarray,
     e_arr: np.ndarray,
     feat_names: list[str],
-    seeds: list[int],
+    seed: int,
     time_limit: float,
     time_label: str,
     extra_params: dict,
@@ -135,78 +143,77 @@ def eval_survival_case(
 
     # Cap training rows for fast benchmark parity (like SRBench).
     rows: list[dict] = []
-    for seed in seeds:
-        X_tr, X_te, t_tr, t_te, e_tr, e_te = train_test_split(
-            X, t_arr, e_arr, test_size=0.25, random_state=seed, stratify=e_arr
-        )
-        if len(X_tr) > 3000:
-            rng = np.random.default_rng(seed)
-            idx = rng.choice(len(X_tr), size=3000, replace=False)
-            X_tr, t_tr, e_tr = X_tr[idx], t_tr[idx], e_tr[idx]
+    X_tr, X_te, t_tr, t_te, e_tr, e_te = train_test_split(
+        X, t_arr, e_arr, test_size=0.25, random_state=seed, stratify=e_arr
+    )
+    if len(X_tr) > 3000:
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(len(X_tr), size=3000, replace=False)
+        X_tr, t_tr, e_tr = X_tr[idx], t_tr[idx], e_tr[idx]
 
-        # 1) SymbolicSurvival (C++ Harrell's C-index optimizer)
+    # 1) SymbolicSurvival (C++ Harrell's C-index optimizer)
+    t0 = time.perf_counter()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        surv = SymbolicSurvival(
+            time_limit=time_limit,
+            num_threads=1,
+            cross_validate=True,
+            validation_folds=5,
+            random_state=seed,
+            **extra_params,
+        )
+        surv.fit(X_tr, t_tr, event=e_tr)
+        fit_s = time.perf_counter() - t0
+        risk_te = surv.predict(X_te)
+    c_hroch = harrell_c_index(t_te, e_te, risk_te)
+    rows.append(
+        {
+            "suite": "survival",
+            "dataset": cid,
+            "algorithm": f"HROCH2_SURV_{time_label}",
+            "seed": seed,
+            "n_samples": int(len(X)),
+            "n_features": int(X.shape[1]),
+            "event_rate": float(np.mean(e_arr)),
+            "c_index": c_hroch,
+            "ast_length": int(surv.best_model_.ast_length),
+            "fit_time_s": fit_s,
+            "equation": surv.best_model_.format_equation(feat_names)[:200],
+        }
+    )
+
+    # 2) Simple log-time baselines (Ridge & RandomForest trained on uncensored/weighted -log(time))
+    y_surr = -np.log(np.maximum(t_tr, 1e-6))
+    sw_surr = np.where(e_tr > 0.5, 1.0, 0.25)
+    for alg_name, est in (
+        ("LinearRisk_Ridge", make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 15)))),
+        ("RF_Risk", RandomForestRegressor(n_estimators=200, random_state=seed, n_jobs=1)),
+    ):
         t0 = time.perf_counter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            surv = SymbolicSurvival(
-                time_limit=time_limit,
-                num_threads=1,
-                cross_validate=True,
-                validation_folds=5,
-                random_state=seed,
-                **extra_params,
-            )
-            surv.fit(X_tr, t_tr, event=e_tr)
+            if alg_name == "RF_Risk":
+                est.fit(X_tr, y_surr, sample_weight=sw_surr)
+            else:
+                est.fit(X_tr, y_surr)
             fit_s = time.perf_counter() - t0
-            risk_te = surv.predict(X_te)
-        c_hroch = harrell_c_index(t_te, e_te, risk_te)
+            r_te = est.predict(X_te)
         rows.append(
             {
                 "suite": "survival",
                 "dataset": cid,
-                "algorithm": f"HROCH2_SURV_{time_label}",
+                "algorithm": alg_name,
                 "seed": seed,
                 "n_samples": int(len(X)),
                 "n_features": int(X.shape[1]),
                 "event_rate": float(np.mean(e_arr)),
-                "c_index": c_hroch,
-                "ast_length": int(surv.best_model_.ast_length),
+                "c_index": harrell_c_index(t_te, e_te, r_te),
+                "ast_length": float("nan"),
                 "fit_time_s": fit_s,
-                "equation": surv.best_model_.format_equation(feat_names)[:200],
+                "equation": "",
             }
         )
-
-        # 2) Simple log-time baselines (Ridge & RandomForest trained on uncensored/weighted -log(time))
-        y_surr = -np.log(np.maximum(t_tr, 1e-6))
-        sw_surr = np.where(e_tr > 0.5, 1.0, 0.25)
-        for alg_name, est in (
-            ("LinearRisk_Ridge", make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 15)))),
-            ("RF_Risk", RandomForestRegressor(n_estimators=200, random_state=seed, n_jobs=1)),
-        ):
-            t0 = time.perf_counter()
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                if alg_name == "RF_Risk":
-                    est.fit(X_tr, y_surr, sample_weight=sw_surr)
-                else:
-                    est.fit(X_tr, y_surr)
-                fit_s = time.perf_counter() - t0
-                r_te = est.predict(X_te)
-            rows.append(
-                {
-                    "suite": "survival",
-                    "dataset": cid,
-                    "algorithm": alg_name,
-                    "seed": seed,
-                    "n_samples": int(len(X)),
-                    "n_features": int(X.shape[1]),
-                    "event_rate": float(np.mean(e_arr)),
-                    "c_index": harrell_c_index(t_te, e_te, r_te),
-                    "ast_length": float("nan"),
-                    "fit_time_s": fit_s,
-                    "equation": "",
-                }
-            )
     return rows
 
 
@@ -215,6 +222,9 @@ def main() -> int:
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--time-limit", type=str, default="2s")
     parser.add_argument("--seeds", type=str, default="0,1,2,3,4")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -237,10 +247,17 @@ def main() -> int:
 
     cases.extend(make_synthetic_survival())
 
-    records: list[dict] = []
-    for cid, X, t_arr, e_arr, names in cases:
-        print(f"[survival] Evaluating {cid} (n={len(X)}, p={X.shape[1]}, events={int(e_arr.sum())})...")
-        records.extend(eval_survival_case(cid, X, t_arr, e_arr, names, seeds, time_sec, time_label, extra))
+    tasks = shard_items(
+        [(cid, X, t_arr, e_arr, names, seed) for cid, X, t_arr, e_arr, names in cases for seed in seeds],
+        args.shard,
+        args.num_shards,
+    )
+    print(f"[survival] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, time={time_label}, n_jobs={args.n_jobs})")
+    nested = Parallel(n_jobs=args.n_jobs)(
+        delayed(eval_survival_task)(cid, X, t_arr, e_arr, names, seed, time_sec, time_label, extra)
+        for cid, X, t_arr, e_arr, names, seed in tasks
+    )
+    records = [row for grp in nested for row in grp]
     save_records(records, args.out)
     return 0
 

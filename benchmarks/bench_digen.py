@@ -80,8 +80,11 @@ def load_digen_from_package(digen_dir: Path | None, smoke: bool, shard: int, num
 
 
 def load_digen_table(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    with path.open("rb") as fh:
+        is_gzip = fh.read(2) == b"\x1f\x8b"
+    compression = "gzip" if is_gzip else "infer"
     if path.name.endswith((".pkl", ".pkl.gz")):
-        obj = pd.read_pickle(path)
+        obj = pd.read_pickle(path, compression=compression)
         if isinstance(obj, dict) and "X" in obj and "y" in obj:
             return np.asarray(obj["X"], dtype=np.float64), np.asarray(obj["y"])
         df = pd.DataFrame(obj)
@@ -89,7 +92,12 @@ def load_digen_table(path: Path) -> tuple[np.ndarray, np.ndarray]:
         df = pd.read_feather(path)
     else:
         sep = "\t" if ".tsv" in path.name else ","
-        df = pd.read_csv(path, sep=sep)
+        df = pd.read_csv(path, sep=sep, compression=compression)
+        if df.shape[1] == 1:
+            alt_sep = "," if sep == "\t" else "\t"
+            df_alt = pd.read_csv(path, sep=alt_sep, compression=compression)
+            if df_alt.shape[1] > 1:
+                df = df_alt
     target_col = "target" if "target" in df.columns else df.columns[-1]
     feature_cols = [c for c in df.columns if c != target_col]
     X = df[feature_cols].to_numpy(dtype=np.float64)
@@ -206,24 +214,31 @@ def main() -> int:
     if args.smoke:
         seeds = seeds[:1]
 
-    loaded: list[tuple[str, np.ndarray, np.ndarray]] = []
+    tasks: list[tuple[str, np.ndarray, np.ndarray, int]] = []
+    has_real_data = False
     if args.digen_dir is not None and args.digen_dir.exists():
         files = discover_digen_files(args.digen_dir)
         print(f"[digen] Discovered {len(files)} dataset files in {args.digen_dir}")
         if files:
+            has_real_data = True
             if args.smoke:
                 files = files[:3]
-            files = shard_items(files, args.shard, args.num_shards)
-            for name, p in files:
-                X, y = load_digen_table(p)
-                loaded.append((name, X, y))
+            file_tasks = shard_items([(name, p, seed) for name, p in files for seed in seeds], args.shard, args.num_shards)
+            cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+            for name, p, _ in file_tasks:
+                if name not in cache:
+                    cache[name] = load_digen_table(p)
+            tasks = [(name, cache[name][0], cache[name][1], seed) for name, _, seed in file_tasks]
         else:
-            loaded = load_digen_from_package(args.digen_dir, args.smoke, args.shard, args.num_shards)
-    if not loaded:
+            loaded = load_digen_from_package(args.digen_dir, args.smoke, 0, 1)
+            if loaded:
+                has_real_data = True
+                tasks = shard_items([(name, X, y, seed) for name, X, y in loaded for seed in seeds], args.shard, args.num_shards)
+    if not has_real_data:
         print("WARNING: DIGEN datasets not found locally; using synthetic DIGEN-style fallback datasets.")
-        loaded = shard_items(make_synthetic_fallback_datasets(), args.shard, args.num_shards)
+        loaded = make_synthetic_fallback_datasets()
+        tasks = shard_items([(name, X, y, seed) for name, X, y in loaded for seed in seeds], args.shard, args.num_shards)
 
-    tasks = [(name, X, y, seed) for name, X, y in loaded for seed in seeds]
     print(f"[digen] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, n_jobs={args.n_jobs})")
 
     nested = Parallel(n_jobs=args.n_jobs)(
