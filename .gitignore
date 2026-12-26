@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+figs/
+results_new/
+results/results_black-box_summary.csv.gz
+results/symbolic_dataset_results_sum.csv.gz
+results/ground-truth_solns.feather
