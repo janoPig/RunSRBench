@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, RidgeCV
 from sklearn.model_selection import train_test_split
@@ -27,6 +28,7 @@ from benchmarks.common import (
     regression_metrics,
     safe_download,
     save_records,
+    shard_items,
 )
 
 PAPER_SPECS = [
@@ -195,7 +197,14 @@ def eval_paper(spec: dict, cache_dir: Path, time_limit: float, time_label: str, 
         candidates = [
             (
                 f"HROCH2_{time_label}",
-                SymbolicRegressor(time_limit=time_limit, cross_validate=True, validation_folds=5, random_state=seed, **extra_params),
+                SymbolicRegressor(
+                    time_limit=time_limit,
+                    num_threads=1,
+                    cross_validate=True,
+                    validation_folds=5,
+                    random_state=seed,
+                    **extra_params,
+                ),
                 X_tr_h,
                 X_te_h,
             ),
@@ -238,6 +247,7 @@ def eval_paper(spec: dict, cache_dir: Path, time_limit: float, time_label: str, 
                 f"HROCH2_CLF_{time_label}",
                 SymbolicClassifier(
                     time_limit=time_limit,
+                    num_threads=1,
                     loss="log_loss",
                     cross_validate=True,
                     validation_folds=5,
@@ -288,6 +298,9 @@ def main() -> int:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--time-limit", type=str, default="2s")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -295,10 +308,12 @@ def main() -> int:
     extra = load_extra_params()
     time_sec, time_label = parse_time_limit(args.time_limit)
     specs = PAPER_SPECS[:2] + [s for s in PAPER_SPECS if s["task"] == "classification"][:1] if args.smoke else PAPER_SPECS
-    records: list[dict] = []
-    for spec in specs:
-        print(f"[papers] Evaluating {spec['id']} ({spec['task']})...")
-        records.extend(eval_paper(spec, args.cache_dir, time_sec, time_label, args.seed, extra))
+    specs = shard_items(specs, args.shard, args.num_shards)
+    print(f"[papers] Running {len(specs)} papers (shard {args.shard}/{args.num_shards}, time={time_label}, n_jobs={args.n_jobs})")
+    nested = Parallel(n_jobs=args.n_jobs)(
+        delayed(eval_paper)(spec, args.cache_dir, time_sec, time_label, args.seed, extra) for spec in specs
+    )
+    records = [row for grp in nested for row in grp]
     save_records(records, args.out)
     return 0
 

@@ -214,9 +214,8 @@ def main() -> int:
         probs = [probs[0], probs[5], probs[17], probs[39], probs[48]]
         seeds = seeds[:1]
 
-    probs = shard_items(probs, args.shard, args.num_shards)
-    tasks = [(p, s) for p in probs for s in seeds]
-    print(f"[classic_sr] Running {len(tasks)} tasks across {len(probs)} equations (time={time_label})")
+    tasks = shard_items([(p, s) for p in probs for s in seeds], args.shard, args.num_shards)
+    print(f"[classic_sr] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, time={time_label}, n_jobs={args.n_jobs})")
 
     records = Parallel(n_jobs=args.n_jobs)(
         delayed(eval_problem)(p, s, time_sec, time_label, extra) for p, s in tasks
