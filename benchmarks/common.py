@@ -8,23 +8,11 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 import urllib.request
 
-import numpy as np
-import pandas as pd
-from sklearn.metrics import (
-    accuracy_score,
-    average_precision_score,
-    balanced_accuracy_score,
-    brier_score_loss,
-    f1_score,
-    log_loss,
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score,
-    roc_auc_score,
-)
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def sympy_locals_for_hroch(n_features: int) -> dict[str, Any]:
@@ -128,6 +116,9 @@ def safe_download(url: str, dst: Path, force: bool = False, timeout: int = 60) -
 
 
 def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+    import numpy as np
+    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
     yt = np.asarray(y_true, dtype=np.float64).ravel()
     yp = np.asarray(y_pred, dtype=np.float64).ravel()
     yp = np.where(np.isfinite(yp), yp, float(np.nanmean(yt)))
@@ -154,6 +145,17 @@ def classification_metrics(
     proba: np.ndarray | None,
     classes: np.ndarray,
 ) -> dict[str, float]:
+    import numpy as np
+    from sklearn.metrics import (
+        accuracy_score,
+        average_precision_score,
+        balanced_accuracy_score,
+        brier_score_loss,
+        f1_score,
+        log_loss,
+        roc_auc_score,
+    )
+
     yt = np.asarray(y_true)
     yp = np.asarray(y_pred)
     n_classes = len(classes)
@@ -207,6 +209,8 @@ def classification_metrics(
 
 def harrell_c_index(time_arr: np.ndarray, event_arr: np.ndarray, risk_arr: np.ndarray) -> float:
     """Compute Harrell's concordance index (higher risk => shorter survival time)."""
+    import numpy as np
+
     t = np.asarray(time_arr, dtype=np.float64).ravel()
     e = np.asarray(event_arr, dtype=np.float64).ravel() > 0.5
     r = np.asarray(risk_arr, dtype=np.float64).ravel()
@@ -232,6 +236,8 @@ def harrell_c_index(time_arr: np.ndarray, event_arr: np.ndarray, risk_arr: np.nd
 
 
 def save_records(records: list[dict[str, Any]], out_path: Path) -> None:
+    import pandas as pd
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame.from_records(records)
     if out_path.suffix == ".feather":
@@ -256,6 +262,8 @@ def md_table(headers: list[str], rows: list[list[str]], align: list[str] | None 
 
 
 def fmt_num(val: Any, digits: int = 4) -> str:
+    import pandas as pd
+
     if val is None or pd.isna(val):
         return "-"
     try:
