@@ -49,18 +49,22 @@ if [[ "${REPO_URL,,}" == *"/hroch2"* ]]; then
         echo "==> Target ref: ${COMMIT_REF}"
     fi
 
-    # 1) Preferred path: install prebuilt `hroch2-wheel` artifact from private CI (no source build or filenames in logs).
+    # 1) Preferred path: install prebuilt wheel artifact from private CI (no source build or filenames in logs).
     try_install_ci_wheel() {
         if [ -z "$RESOLVED_SHA" ]; then
+            echo "==> CI wheel lookup skipped: could not resolve commit SHA."
             return 1
         fi
         local runs_json="$TMP_DIR/runs.json"
-        if ! curl -fsSL \
+        local http_code
+        http_code="$(curl -sS -w '%{http_code}' \
             -H "Authorization: Bearer ${HROCH2_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${API_BASE}/actions/runs?head_sha=${RESOLVED_SHA}&status=completed&per_page=15" \
-            -o "$runs_json" 2>/dev/null; then
+            "${API_BASE}/actions/runs?head_sha=${RESOLVED_SHA}&per_page=20" \
+            -o "$runs_json" 2>/dev/null || echo "000")"
+        if [ "$http_code" != "200" ]; then
+            echo "==> CI wheel lookup failed (HTTP ${http_code}; check that HROCH2_TOKEN has Actions: Read-only permission)."
             return 1
         fi
 
@@ -75,8 +79,9 @@ headers = {
     "Accept": "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
 }
+best = {}
 for run in runs:
-    if run.get("conclusion") != "success":
+    if run.get("conclusion") not in (None, "success"):
         continue
     req = urllib.request.Request(run["artifacts_url"], headers=headers)
     try:
@@ -84,9 +89,17 @@ for run in runs:
     except Exception:
         continue
     for art in data.get("artifacts", []):
-        if art.get("name") == "hroch2-wheel" and not art.get("expired", False):
-            print(art["archive_download_url"])
-            sys.exit(0)
+        name = art.get("name", "")
+        if name in ("hroch2-wheel", "hroch2-linux-wheel") and not art.get("expired", False):
+            best.setdefault(name, art["archive_download_url"])
+    if "hroch2-wheel" in best:
+        break
+
+url = best.get("hroch2-wheel") or best.get("hroch2-linux-wheel")
+if url:
+    print(url)
+    sys.exit(0)
+sys.stderr.write(f"==> CI wheel lookup: {len(runs)} completed run(s) for commit, no hroch2-wheel/hroch2-linux-wheel artifact found.\n")
 sys.exit(1)
 PYEOF
 )" || return 1
@@ -166,7 +179,7 @@ PYEOF
             echo "ERROR: Native CMake configure failed for commit ${CHECKED_SHA}. Inspect hroch2 private CI logs for details." >&2
             exit 1
         fi
-        if ! cmake --build "$build_dir" --target hroch2 -j "$(nproc)" >>"$BUILD_LOG" 2>&1; then
+        if ! cmake --build "$build_dir" --target hroch2 -j "$(nproc --all)" >>"$BUILD_LOG" 2>&1; then
             echo "ERROR: Native C++ build failed for commit ${CHECKED_SHA}. Inspect hroch2 private CI logs for details." >&2
             exit 1
         fi

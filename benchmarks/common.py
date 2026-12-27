@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 import os
 from pathlib import Path
 import re
+import signal
+import threading
 import time
 from typing import TYPE_CHECKING, Any, Sequence
 import urllib.request
@@ -233,6 +236,25 @@ def harrell_c_index(time_arr: np.ndarray, event_arr: np.ndarray, risk_arr: np.nd
     if comparable <= 0.0:
         return 0.5
     return float(concordant / comparable)
+
+
+@contextmanager
+def sympy_timeout(seconds: int = 5):
+    """Bound expensive SymPy simplify calls with SIGALRM on Unix worker main threads."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread() or seconds <= 0:
+        yield
+        return
+
+    def _handler(signum, frame):
+        raise TimeoutError(f"SymPy operation exceeded {seconds}s timeout")
+
+    prev_handler = signal.signal(signal.SIGALRM, _handler)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, prev_handler)
 
 
 def save_records(records: list[dict[str, Any]], out_path: Path) -> None:

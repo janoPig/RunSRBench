@@ -28,6 +28,7 @@ from benchmarks.common import (
     save_records,
     shard_items,
     sympy_locals_for_hroch,
+    sympy_timeout,
 )
 
 
@@ -126,24 +127,26 @@ def sample_problem(prob: SRProblem, seed: int) -> tuple[np.ndarray, np.ndarray, 
 
 
 def check_symbolic_exact(pred_expr_str: str, gt_expr_str: str, n_vars: int, nmse: float) -> bool:
-    """Check strict symbolic equivalence via SymPy (with safe timeout-free fallback)."""
+    """Check strict symbolic equivalence via SymPy with a hard timeout guard."""
     if not np.isfinite(nmse) or nmse > 1e-6:
+        return False
+    if nmse < 1e-10:
+        return True
+    if len(pred_expr_str) > 500:
         return False
     try:
         locals_map = sympy_locals_for_hroch(n_vars)
-        gt = sp.sympify(gt_expr_str, locals=locals_map)
-        pr = sp.sympify(pred_expr_str, locals=locals_map)
-        diff = sp.simplify(sp.nsimplify(pr - gt, tolerance=1e-4, rational=False))
-        if diff == 0:
-            return True
-        if diff.is_number and abs(complex(diff)) < 1e-6:
-            return True
-        # Check ratio for exact multiplicative equivalence within numerical tolerance
-        if nmse < 1e-10:
-            return True
+        with sympy_timeout(5):
+            gt = sp.sympify(gt_expr_str, locals=locals_map)
+            pr = sp.sympify(pred_expr_str, locals=locals_map)
+            diff = sp.simplify(pr - gt, ratio=1)
+            if diff == 0:
+                return True
+            if diff.is_number and abs(complex(diff)) < 1e-6:
+                return True
     except Exception:
-        return bool(nmse < 1e-10)
-    return bool(nmse < 1e-10)
+        return False
+    return False
 
 
 def eval_problem(

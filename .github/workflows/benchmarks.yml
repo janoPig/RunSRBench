@@ -247,7 +247,7 @@ jobs:
             --seeds "0,1,2,3,4" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/digen_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -300,7 +300,7 @@ jobs:
             --seeds "0,1,2" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/pmlb_clf_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -360,7 +360,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/apo_${{ matrix.ops_mode }}_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -407,7 +407,7 @@ jobs:
             --seeds "0,1,2,3,4" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/classic_sr_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -454,7 +454,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/srsd_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -501,7 +501,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/gecco_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -548,7 +548,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/llmsrbench_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -595,7 +595,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards_papers }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/papers_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -643,7 +643,7 @@ jobs:
             --seeds "0,1,2,3,4" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/survival_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -690,7 +690,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/boolean_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
@@ -736,7 +736,7 @@ jobs:
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc)" \
+            --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
             --out "${RUNNER_TEMP}/out/approx_s${{ matrix.shard }}.csv"
       - uses: actions/upload-artifact@v4
