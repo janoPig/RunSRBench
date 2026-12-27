@@ -68,6 +68,13 @@ PAPER_SPECS = [
         "paper_ref": "ESOL (with cLogP): R2=0.807, RMSE=0.956 ([Delaney, JCICS 2004](https://doi.org/10.1021/ci034243x))",
     },
     {
+        "id": "yeh1998_concrete_strength",
+        "domain": "Civil engineering (Concrete MPa)",
+        "task": "regression",
+        "url": "https://raw.githubusercontent.com/stedy/Machine-Learning-with-R-datasets/master/concrete.csv",
+        "paper_ref": "Literature SR (PySR/Operon/GP): R2~0.89-0.93 ([Yeh, CCR 1998](https://doi.org/10.1016/S0008-8846(98)00165-3))",
+    },
+    {
         "id": "bartel2019_perovskite_stability",
         "domain": "Materials (ABX3 stability)",
         "task": "classification",
@@ -135,6 +142,13 @@ def load_paper_split(spec: dict, cache_dir: Path) -> tuple[np.ndarray, np.ndarra
         df = df.dropna(subset=feats + [tgt])
         tr, te = train_test_split(df, test_size=0.2, random_state=42, shuffle=True)
         return tr[feats].to_numpy(float), tr[tgt].to_numpy(float), te[feats].to_numpy(float), te[tgt].to_numpy(float), feats
+
+    if cid == "yeh1998_concrete_strength":
+        df = pd.read_csv(raw)
+        feats = [c for c in df.columns if c != "strength"]
+        df = df.dropna(subset=feats + ["strength"])
+        tr, te = train_test_split(df, test_size=0.2, random_state=42, shuffle=True)
+        return tr[feats].to_numpy(float), tr["strength"].to_numpy(float), te[feats].to_numpy(float), te["strength"].to_numpy(float), feats
 
     if cid == "bartel2019_perovskite_stability":
         df = pd.read_csv(raw)

@@ -13,7 +13,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -121,7 +121,8 @@ def eval_one(
     name: str,
     X: np.ndarray,
     y: np.ndarray,
-    seed: int,
+    fold_idx: int,
+    n_splits: int,
     time_limit: float,
     time_label: str,
     extra_params: dict,
@@ -129,9 +130,10 @@ def eval_one(
 ) -> list[dict]:
     from hroch2 import SymbolicClassifier
 
-    X_tr, X_te, y_tr, y_te = train_test_split(
-        X, y, test_size=0.25, random_state=seed, stratify=y
-    )
+    seed = 42 + fold_idx
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+    tr_idx, te_idx = list(skf.split(X, y))[fold_idx]
+    X_tr, X_te, y_tr, y_te = X[tr_idx], X[te_idx], y[tr_idx], y[te_idx]
     classes = np.unique(y_tr)
 
     models: list[tuple[str, object]] = [
@@ -157,19 +159,6 @@ def eval_one(
 
     rows: list[dict] = []
     for alg_name, est in models:
-        if alg_name.startswith("HROCH2"):
-            fp_info = ""
-            if sys.platform.startswith("linux"):
-                try:
-                    import ctypes, ctypes.util
-                    libm = ctypes.CDLL(ctypes.util.find_library("m") or "libm.so.6")
-                    libm.fegetexcept.restype = ctypes.c_int
-                    mask = libm.fegetexcept()
-                    if mask:
-                        fp_info = f", fegetexcept=0x{mask:x}"
-                except Exception:
-                    pass
-            print(f"[digen] fit {name} seed={seed} ({alg_name}, shape={X_tr.shape}{fp_info})", flush=True)
         t0 = time.perf_counter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -194,6 +183,7 @@ def eval_one(
                 "suite": "digen",
                 "dataset": name,
                 "algorithm": alg_name,
+                "fold": fold_idx,
                 "seed": seed,
                 "n_samples": int(len(X)),
                 "n_features": int(X.shape[1]),
@@ -212,7 +202,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--digen-dir", type=Path, default=None, help="Path to cloned EpistasisLab/digen repository")
     parser.add_argument("--time-limit", type=str, default="1s")
-    parser.add_argument("--seeds", type=str, default="0,1,2,3,4")
+    parser.add_argument("--n-splits", type=int, default=10, help="Official DIGEN 10-fold Stratified CV (Orzechowski & Moore 2022)")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--n-jobs", type=int, default=1)
@@ -223,9 +213,8 @@ def main() -> int:
 
     extra = load_extra_params()
     time_sec, time_label = parse_time_limit(args.time_limit)
-    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
-    if args.smoke:
-        seeds = seeds[:1]
+    n_splits = 2 if args.smoke else args.n_splits
+    folds = list(range(n_splits))
 
     tasks: list[tuple[str, np.ndarray, np.ndarray, int]] = []
     has_real_data = False
@@ -236,27 +225,27 @@ def main() -> int:
             has_real_data = True
             if args.smoke:
                 files = files[:3]
-            file_tasks = shard_items([(name, p, seed) for name, p in files for seed in seeds], args.shard, args.num_shards)
+            file_tasks = shard_items([(name, p, f) for name, p in files for f in folds], args.shard, args.num_shards)
             cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
             for name, p, _ in file_tasks:
                 if name not in cache:
                     cache[name] = load_digen_table(p)
-            tasks = [(name, cache[name][0], cache[name][1], seed) for name, _, seed in file_tasks]
+            tasks = [(name, cache[name][0], cache[name][1], f) for name, _, f in file_tasks]
         else:
             loaded = load_digen_from_package(args.digen_dir, args.smoke, 0, 1)
             if loaded:
                 has_real_data = True
-                tasks = shard_items([(name, X, y, seed) for name, X, y in loaded for seed in seeds], args.shard, args.num_shards)
+                tasks = shard_items([(name, X, y, f) for name, X, y in loaded for f in folds], args.shard, args.num_shards)
     if not has_real_data:
         print("WARNING: DIGEN datasets not found locally; using synthetic DIGEN-style fallback datasets.")
         loaded = make_synthetic_fallback_datasets()
-        tasks = shard_items([(name, X, y, seed) for name, X, y in loaded for seed in seeds], args.shard, args.num_shards)
+        tasks = shard_items([(name, X, y, f) for name, X, y in loaded for f in folds], args.shard, args.num_shards)
 
-    print(f"[digen] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, n_jobs={args.n_jobs})")
+    print(f"[digen] Running {len(tasks)} CV-fold tasks (shard {args.shard}/{args.num_shards}, n_splits={n_splits}, n_jobs={args.n_jobs})")
 
     nested = Parallel(n_jobs=args.n_jobs)(
-        delayed(eval_one)(name, X, y, seed, time_sec, time_label, extra, not args.no_baselines)
-        for name, X, y, seed in tasks
+        delayed(eval_one)(name, X, y, f, n_splits, time_sec, time_label, extra, not args.no_baselines)
+        for name, X, y, f in tasks
     )
     records = [row for grp in nested for row in grp]
     save_records(records, args.out)

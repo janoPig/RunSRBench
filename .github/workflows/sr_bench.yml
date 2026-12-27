@@ -1,6 +1,35 @@
-name: SRBench
+name: "Benchmark: SRBench 2021 (Black-Box & Ground-Truth)"
 
 on:
+  workflow_call:
+    inputs:
+      repository:
+        type: string
+        default: https://github.com/janoPig/hroch2.git
+      commit:
+        type: string
+        default: constructive3
+      regressor:
+        type: string
+        default: HROCH2
+      time_limit:
+        type: string
+        default: "1s"
+      suite:
+        type: string
+        default: all
+      rebuild_native:
+        type: boolean
+        default: false
+      extra_params:
+        type: string
+        default: "{}"
+      run_notebooks:
+        type: boolean
+        default: true
+      smoke_test:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       repository:

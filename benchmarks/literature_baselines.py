@@ -235,6 +235,78 @@ CITATIONS: dict[str, Citation] = {
         venue="Journal of the Royal Statistical Society: Series B, 34(2), 187-202",
         url="https://doi.org/10.1111/j.2517-6161.1972.tb00899.x",
     ),
+    "pisr2026": Citation(
+        key="pisr2026",
+        short="He & Chen, 2026 (PISR)",
+        authors="C. He, J. Chen",
+        year=2026,
+        title="PISR: Recovering Equations and Their Physical Approximations from Observations",
+        venue="GitHub / Zenodo Benchmark Release (PISR-1330)",
+        url="https://github.com/ChenxiHeCam/Physics_Informed_Symbolic_Regression",
+    ),
+    "odebench2024": Citation(
+        key="odebench2024",
+        short="d'Ascoli et al., ICLR 2024",
+        authors="S. d'Ascoli, S. Becker, A. Mathis, P. Schwaller, N. Kilbertus",
+        year=2024,
+        title="ODEFormer: Symbolic Regression of Dynamical Systems with Transformers",
+        venue="International Conference on Learning Representations (ICLR 2024)",
+        url="https://arxiv.org/abs/2310.05573",
+    ),
+    "openml_ctr23": Citation(
+        key="openml_ctr23",
+        short="Fischer et al., AutoML 2023",
+        authors="S. F. Fischer, M. Feurer, B. Bischl",
+        year=2023,
+        title="OpenML-CTR23 - A Curated Tabular Regression Benchmarking Suite",
+        venue="AutoML Conference 2023 (OpenML Study 353)",
+        url="https://openreview.net/forum?id=HebAOoMm94",
+    ),
+    "physo2023": Citation(
+        key="physo2023",
+        short="Tenachi et al., ApJ 2023",
+        authors="W. Tenachi, R. Ibata, F. I. Diakogiannis",
+        year=2023,
+        title="Deep Symbolic Regression for Physics Guided by Units Constraints: Toward the Automated Discovery of Physical Laws",
+        venue="The Astrophysical Journal, 959(2), 99",
+        url="https://arxiv.org/abs/2303.03192",
+    ),
+    "yeh1998": Citation(
+        key="yeh1998",
+        short="Yeh, CCR 1998",
+        authors="I.-C. Yeh",
+        year=1998,
+        title="Modeling of strength of high-performance concrete using artificial neural networks",
+        venue="Cement and Concrete Research, 28(12), 1797-1808",
+        url="https://doi.org/10.1016/S0008-8846(98)00165-3",
+    ),
+    "cheng2026": Citation(
+        key="cheng2026",
+        short="Cheng et al., ASME JFE 2026",
+        authors="A. Cheng, Z. Zhou, X. Yang, G. He",
+        year=2026,
+        title="A Drag Model for Rough Surfaces Learned Using Feature Importance-Informed Symbolic Regression",
+        venue="Journal of Fluids Engineering (ASME), 148(4), 041302",
+        url="https://doi.org/10.1115/1.4070838",
+    ),
+    "leroux2026": Citation(
+        key="leroux2026",
+        short="Le Roux et al., ESD 2026",
+        authors="E. Le Roux, P. Tandeo, C. Granero Belinchon, M. Baklouti, J. Le Sommer, et al.",
+        year=2026,
+        title="Equation discovery for climate impact: emulating impact models for unexplored climate scenario with interpretable symbolic regression",
+        venue="Earth System Dynamics, 17, 1867-1887",
+        url="https://doi.org/10.5194/esd-17-1867-2026",
+    ),
+    "thrun1991": Citation(
+        key="thrun1991",
+        short="Thrun et al., CMU 1991",
+        authors="S. B. Thrun, J. Bala, E. Bloedorn, I. Bratko, B. Cestnik, et al.",
+        year=1991,
+        title="The MONK's Problems: A Performance Comparison of Different Learning Algorithms",
+        venue="Carnegie Mellon University Technical Report CMU-CS-91-197",
+        url="https://archive.ics.uci.edu/dataset/70/monk+s+problems",
+    ),
 }
 
 
@@ -292,4 +364,45 @@ SRBENCH_MODERN_CONTEXT_TABLE: list[list[str]] = [
     ["**ParFam / DL-ParFam**", "d <= 10 subset", "Rational", "~58% GT (#1 R2>0.999)", "Minutes-hours", cite("parfam2025")],
     ["**EGGP** (e-graph GP)", "Matches Operon/PySR", "Shorter trees", " Evaluated in SRBench'25", "Minutes", cite("eggp2025") + ", " + cite("srbench2025")],
     ["**TPSR** (Transformer+MCTS)", "d <= 10 subset", "Medium", "Low exact match", "Seconds-minutes", cite("tpsr2023")],
+]
+
+# Verbatim published comparison counts from ChenxiHeCam/Physics_Informed_Symbolic_Regression/results/benchmark-recovery.csv
+PISR_PUBLISHED_TABLE: list[list[str]] = [
+    ["1,330 all (3,990 runs)", "**PISR**", "55.7% (2,223)", "49.1% (1,960)", "47.2% (1,883)", "Foundation flow + constant fit", cite("pisr2026")],
+    ["1,330 all (3,990 runs)", "**PhyE2E**", "40.3% (1,608)", "28.3% (1,129)", "27.8% (1,108)", "End-to-end physics transformer", cite("pisr2026")],
+    ["1,330 all (3,990 runs)", "**GenSR**", "41.3% (1,649)", "3.9% (156)", "3.8% (152)", "Generative SR", cite("pisr2026")],
+    ["797 core physics (2,391 runs)", "**PySR**", "75.7% (1,811)", "64.2% (1,535)", "63.8% (1,525)", "Multi-core evolutionary search", cite("pisr2026") + ", " + cite("pysr2023")],
+    ["797 core physics (2,391 runs)", "**PSE**", "67.7% (1,619)", "54.0% (1,292)", "53.2% (1,273)", "Physics symbolic expression", cite("pisr2026")],
+    ["797 core physics (2,391 runs)", "**PISR**", "51.8% (1,239)", "48.8% (1,166)", "46.7% (1,117)", "Foundation flow + constant fit", cite("pisr2026")],
+    ["797 core physics (2,391 runs)", "**PhyE2E**", "38.6% (923)", "25.2% (603)", "24.8% (592)", "End-to-end physics transformer", cite("pisr2026")],
+    ["352 cross-domain (1,056 runs)", "**PISR**", "65.6% (693)", "55.4% (585)", "53.8% (568)", "Foundation flow + constant fit", cite("pisr2026")],
+    ["352 cross-domain (1,056 runs)", "**PhyE2E**", "44.3% (468)", "34.0% (359)", "33.4% (353)", "End-to-end physics transformer", cite("pisr2026")],
+]
+
+ODEBENCH_PUBLISHED_TABLE: list[list[str]] = [
+    ["**ODEFormer** (beam=50)", "~65% (approx., Fig. 3)", "~45-50% (approx., Fig. 3)", "Single forward pass (pretrained GPU)", cite("odebench2024")],
+    ["**PySR**", "~55-60% (approx., Fig. 3)", "~25-35% (approx., Fig. 3)", "Multi-minute EA per dimension", cite("odebench2024") + ", " + cite("pysr2023")],
+    ["**SINDy** (PySINDy)", "~45-50% (approx., Fig. 3)", "~20-30% (approx., Fig. 3)", "Fixed polynomial/trig dictionary", cite("odebench2024")],
+    ["**ProGED**", "~35-45% (approx., Fig. 3)", "~15-20% (approx., Fig. 3)", "Probabilistic grammar search", cite("odebench2024")],
+]
+
+SRBENCH2025_PUBLISHED_TABLE: list[list[str]] = [
+    ["**Operon**", "Top-tier Black-Box AUC", "Medium-large AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("operon2020")],
+    ["**RILS-ROLS**", "Top-tier Pareto (compact)", "Very compact AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("rilsrols2023")],
+    ["**EGGP** (e-graph GP)", "Top-tier Black-Box & FP", "Compact AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("eggp2025")],
+    ["**PySR**", "Strong First-Principles", "Compact-medium AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("pysr2023")],
+    ["**FFX**", "Fast AUC profile, higher bloat", "Large linear basis", "Seconds per run", cite("srbench2025")],
+]
+
+OPENML_CTR23_PUBLISHED_TABLE: list[list[str]] = [
+    ["**XGBoost / CatBoost / LightGBM**", "Top-tier tabular GBDT", "10-fold CV (Study 353)", "Baseline & follow-up tabular papers", cite("openml_ctr23")],
+    ["**Random Forest**", "Strong non-linear baseline", "10-fold CV (Study 353)", "Original benchmark baseline", cite("openml_ctr23")],
+    ["**GAM** (Generalized Additive Model)", "Interpretable additive baseline", "10-fold CV (Study 353)", "Original benchmark baseline", cite("openml_ctr23")],
+    ["**Ridge / Regression Tree**", "Fast linear / single-tree baselines", "10-fold CV (Study 353)", "Original benchmark baseline", cite("openml_ctr23")],
+]
+
+DIGEN_PUBLISHED_TABLE: list[list[str]] = [
+    ["**XGBoost / LightGBM** (200-trial HPO)", "Highest median AUROC across diverse subsets", "10-fold CV + 200 HPO configs", cite("digen2022")],
+    ["**Random Forest / MLP** (200-trial HPO)", "Strong nonlinear classifiers (no single winner)", "10-fold CV + 200 HPO configs", cite("digen2022")],
+    ["**Logistic Regression** (200-trial HPO)", "Lower AUROC on nonlinear generative targets", "10-fold CV + 200 HPO configs", cite("digen2022")],
 ]

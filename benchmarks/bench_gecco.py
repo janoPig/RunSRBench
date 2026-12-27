@@ -207,7 +207,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--time-limit", type=str, default="2s")
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seeds", type=str, default="23654,15795,860,5390,16850", help="First 5 official SRBench seeds")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--n-jobs", type=int, default=1)
@@ -218,6 +218,9 @@ def main() -> int:
 
     extra = load_extra_params()
     time_sec, time_label = parse_time_limit(args.time_limit)
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    if args.smoke:
+        seeds = seeds[:1]
 
     cases: list[tuple[str, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     if args.cache_dir is not None:
@@ -227,14 +230,15 @@ def main() -> int:
 
     diag = make_gecco_diagnostic_cases()
     cases.extend(diag[:3] if args.smoke else diag)
-    cases = shard_items(cases, args.shard, args.num_shards)
+    tasks = shard_items([(c, s) for c in cases for s in seeds], args.shard, args.num_shards)
 
-    print(f"[gecco] Running {len(cases)} cases (shard {args.shard}/{args.num_shards}, time={time_label})")
+    print(f"[gecco] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, time={time_label}, n_jobs={args.n_jobs})")
     nested = Parallel(n_jobs=args.n_jobs)(
         delayed(eval_gecco_case)(
-            track, name, Xtr, ytr, Xte, yte, time_sec, time_label, args.seed, extra, not args.no_baselines
+            track, name, Xtr, ytr, Xte, yte, time_sec, time_label, s, extra,
+            not args.no_baselines and s == seeds[0],
         )
-        for track, name, Xtr, ytr, Xte, yte in cases
+        for (track, name, Xtr, ytr, Xte, yte), s in tasks
     )
     records = [row for grp in nested for row in grp]
     save_records(records, args.out)

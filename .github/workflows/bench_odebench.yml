@@ -1,0 +1,230 @@
+name: "Benchmark: ODEBench (63 Dynamical Systems — Clean & 5% Noise)"
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        type: string
+        default: https://github.com/janoPig/hroch2.git
+      commit:
+        type: string
+        default: constructive3
+      time_limit:
+        type: string
+        default: "1s"
+      num_shards:
+        type: string
+        default: "4"
+      rebuild_native:
+        type: boolean
+        default: false
+      extra_params:
+        type: string
+        default: "{}"
+      smoke_test:
+        type: boolean
+        default: false
+      skip_report:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Target regressor repository URL
+        required: true
+        type: choice
+        default: https://github.com/janoPig/hroch2.git
+        options:
+          - https://github.com/janoPig/hroch2.git
+          - https://github.com/janoPig/HROCH.git
+          - https://github.com/janoPig/rils-rols.git
+      commit:
+        description: Branch, tag, or commit SHA (full or short)
+        required: true
+        type: string
+        default: constructive3
+      time_limit:
+        description: Wall-clock time limit per fit task (e.g. 0.5s, 1s, 10s, 30s, 1m, 5m)
+        required: true
+        type: string
+        default: "1s"
+      num_shards:
+        description: Parallel GitHub runner shards (each shard uses all 4 runner vCPUs)
+        required: true
+        type: choice
+        default: "4"
+        options:
+          - "1"
+          - "2"
+          - "4"
+          - "8"
+          - "16"
+      rebuild_native:
+        description: Force quiet native C++ rebuild instead of downloading prebuilt CI wheel
+        required: false
+        type: boolean
+        default: false
+      extra_params:
+        description: Optional JSON dict of extra estimator kwargs
+        required: false
+        type: string
+        default: "{}"
+      smoke_test:
+        description: Quick verification on a minimal subset of datasets/folds
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CACHE_VERSION: v1
+  CACHE_ROOT: /home/runner/work/bench_cache
+  PYTHON_VERSION: "3.11"
+  PYTHONFAULTHANDLER: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      time_label: ${{ steps.plan.outputs.time_label }}
+      num_shards: ${{ steps.plan.outputs.num_shards }}
+      shard_list: ${{ steps.plan.outputs.shard_list }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Plan benchmark run
+        id: plan
+        run: |
+          TIME_LABEL="$(python3 -c 'from benchmarks.common import parse_time_limit; import sys; print(parse_time_limit(sys.argv[1])[1])' "${{ inputs.time_limit }}")"
+          echo "time_label=${TIME_LABEL}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.smoke_test }}" = "true" ]; then
+            N_SHARDS=1
+          else
+            REQ="${{ inputs.num_shards }}"
+            N_SHARDS=$(( REQ < 16 ? REQ : 16 ))
+          fi
+          SHARD_LIST="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS}")"
+          echo "num_shards=${N_SHARDS}" >> "$GITHUB_OUTPUT"
+          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT" 
+
+      - id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache public Python venv
+        id: cache-venv
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/venv
+          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Build public Python venv
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${CACHE_ROOT}"
+          python -m venv "${CACHE_ROOT}/venv"
+          "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
+          "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Cache ODEBench dataset
+        id: cache-odebench
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/odebench
+          key: odebench-${{ env.CACHE_VERSION }}
+
+      - name: Download ODEBench 63-ODE archive
+        if: steps.cache-odebench.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${CACHE_ROOT}/odebench"
+          curl -fsSL -o "${CACHE_ROOT}/odebench/strogatz_extended.json" https://raw.githubusercontent.com/sdascoli/odeformer/main/odeformer/odebench/strogatz_extended.json 
+
+  run:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.shard_list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/venv
+          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/odebench
+          key: odebench-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
+      - name: Install target regressor
+        env:
+          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
+        run: |
+          chmod +x scripts/install_target_repo.sh
+          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
+      - name: Run odebench benchmark
+        env:
+          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
+          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_odebench.py \
+            --cache-dir "${CACHE_ROOT}/odebench" \
+            --time-limit "${{ inputs.time_limit }}" \
+            --noises "0.0,0.05" \
+            --n-inits 2 \
+            --shard "${{ matrix.shard }}" \
+            --num-shards "${{ needs.prepare.outputs.num_shards }}" \
+            --n-jobs "$(nproc --all)" \
+            ${SMOKE_FLAG} \
+            --out "${RUNNER_TEMP}/out/odebench_s${{ matrix.shard }}.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench_odebench_s${{ matrix.shard }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  report:
+    needs: [prepare, run]
+    if: always() && needs.prepare.result == 'success' && inputs.skip_report != true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/venv
+          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench_odebench*
+          merge-multiple: true
+          path: ${{ runner.temp }}/all_raw
+      - name: Generate odebench Markdown report, plots, and Job Summary
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" benchmarks/generate_report.py \
+            --input-dir "${RUNNER_TEMP}/all_raw" \
+            --out-dir "${RUNNER_TEMP}/report" \
+            --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
+            --summary-file "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report_odebench_${{ needs.prepare.outputs.time_label }}
+          path: ${{ runner.temp }}/report
+          if-no-files-found: error

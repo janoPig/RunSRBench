@@ -1,41 +1,30 @@
-name: Multi-Benchmark Suite (hroch2)
+name: "Run All Benchmarks (Orchestrator)"
 
 on:
   workflow_dispatch:
     inputs:
       repository:
-        description: Target hroch2 repository URL
+        description: Target regressor repository URL
         required: true
-        type: string
+        type: choice
         default: https://github.com/janoPig/hroch2.git
+        options:
+          - https://github.com/janoPig/hroch2.git
+          - https://github.com/janoPig/HROCH.git
+          - https://github.com/janoPig/rils-rols.git
       commit:
         description: Branch, tag, or commit SHA (full or short)
         required: true
         type: string
         default: constructive3
       time_limit:
-        description: Time limit per fit (e.g. 0.5s, 1s, 2s, 10s, 1m, 5m — propagated into HROCH2_<time>)
+        description: Wall-clock time limit per fit task (e.g. 0.5s, 1s, 10s, 30s, 1m, 5m)
         required: true
         type: string
         default: "1s"
-      suites:
-        description: Suites ('all' or comma-separated subset of digen,pmlb_clf,apo,papers,survival,dependence,boolean,approx,classic_sr,srsd,gecco,llmsrbench)
-        required: true
-        type: string
-        default: all
-      rebuild_native:
-        description: Force quiet C++ rebuild instead of downloading prebuilt hroch2 CI wheel
-        required: false
-        type: boolean
-        default: false
-      extra_params:
-        description: Optional JSON dict of extra kwargs for hroch2 estimators
-        required: false
-        type: string
-        default: "{}"
       num_shards:
-        description: Parallel GitHub Actions shards per fit-based suite (forced to 1 when smoke_test=true)
-        required: false
+        description: Parallel runner shards per suite (keep <= 4 if running many suites together)
+        required: true
         type: choice
         default: "4"
         options:
@@ -44,757 +33,341 @@ on:
           - "4"
           - "8"
           - "16"
-      smoke_test:
-        description: Fast end-to-end verification (1 seed, small dataset slice per suite)
+      rebuild_native:
+        description: Force quiet native C++ rebuild instead of downloading prebuilt CI wheel
         required: false
         type: boolean
         default: false
+      extra_params:
+        description: Optional JSON dict of extra estimator kwargs
+        required: false
+        type: string
+        default: "{}"
+      smoke_test:
+        description: Quick verification on a minimal subset of each selected suite
+        required: false
+        type: boolean
+        default: false
+      run_srbench:
+        description: "SRBench 2021 (122 Black-Box + 130 Ground-Truth x 4 noises x 10 seeds)"
+        required: false
+        type: boolean
+        default: false
+      run_srbench2025:
+        description: "SRBench 2.0 (2025 — 12 Black-Box + 12 First-Principles x 30 seeds)"
+        required: false
+        type: boolean
+        default: true
+      run_pisr:
+        description: "PISR-1330 (1,330 physics & cross-domain equations x 3 seeds)"
+        required: false
+        type: boolean
+        default: true
+      run_odebench:
+        description: "ODEBench (63 ODEs — clean & 5% noise)"
+        required: false
+        type: boolean
+        default: true
+      run_srsd:
+        description: "SRSD-Feynman (240 realistic physics tasks + NED)"
+        required: false
+        type: boolean
+        default: true
+      run_llmsrbench:
+        description: "LLM-SRBench (239 scientific discovery tasks, ID & OOD)"
+        required: false
+        type: boolean
+        default: true
+      run_apo:
+        description: "APOFront (ICML 2025 — 34 Pareto-optimal fronts)"
+        required: false
+        type: boolean
+        default: true
+      run_classic_sr:
+        description: "Classic SR (55 canonical equations x 10 seeds)"
+        required: false
+        type: boolean
+        default: true
+      run_gecco:
+        description: "SRBench++ / GECCO Competition (Zenodo + 5 diagnostics x 5 seeds)"
+        required: false
+        type: boolean
+        default: true
+      run_openml_ctr23:
+        description: "OpenML-CTR23 (35 curated tabular regression datasets x 10-fold CV)"
+        required: false
+        type: boolean
+        default: true
+      run_digen:
+        description: "DIGEN (40 nonlinear binary classification datasets x 10-fold CV)"
+        required: false
+        type: boolean
+        default: true
+      run_pmlb_clf:
+        description: "PMLB Classification (binary & multiclass)"
+        required: false
+        type: boolean
+        default: true
+      run_papers:
+        description: "Scientific Papers (9 peer-reviewed real-world datasets)"
+        required: false
+        type: boolean
+        default: true
+      run_survival:
+        description: "Clinical Survival Analysis (Harrell C-index)"
+        required: false
+        type: boolean
+        default: true
+      run_boolean:
+        description: "Boolean & Fuzzy Logic Synthesis (MONK 1-3 + synthetic)"
+        required: false
+        type: boolean
+        default: true
+      run_approx:
+        description: "Hardware Function Approximation (L_inf + op_weights)"
+        required: false
+        type: boolean
+        default: true
+      run_dependence:
+        description: "Nonlinear Dependence Screening (Chatterjee xi & screen)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 env:
-  CACHE_VERSION: v2
+  CACHE_VERSION: v1
   CACHE_ROOT: /home/runner/work/bench_cache
   PYTHON_VERSION: "3.11"
-  PYTHONFAULTHANDLER: "1"
-  PYTHONUNBUFFERED: "1"
 
 jobs:
-  # Caches ONLY public benchmark datasets (PMLB, DIGEN, APOFront) and base public Python venv.
-  # Private hroch2 repo/token is NEVER accessed or stored in cache.
-  prepare_public_env:
-    runs-on: ubuntu-24.04
-    outputs:
-      time_label: ${{ steps.plan.outputs.time_label }}
-      num_shards: ${{ steps.plan.outputs.num_shards }}
-      shard_list: ${{ steps.plan.outputs.shard_list }}
-      num_shards_papers: ${{ steps.plan.outputs.num_shards_papers }}
-      shard_list_papers: ${{ steps.plan.outputs.shard_list_papers }}
-      run_digen: ${{ steps.plan.outputs.run_digen }}
-      run_pmlb_clf: ${{ steps.plan.outputs.run_pmlb_clf }}
-      run_apo: ${{ steps.plan.outputs.run_apo }}
-      run_papers: ${{ steps.plan.outputs.run_papers }}
-      run_survival: ${{ steps.plan.outputs.run_survival }}
-      run_dependence: ${{ steps.plan.outputs.run_dependence }}
-      run_boolean: ${{ steps.plan.outputs.run_boolean }}
-      run_approx: ${{ steps.plan.outputs.run_approx }}
-      run_classic_sr: ${{ steps.plan.outputs.run_classic_sr }}
-      run_srsd: ${{ steps.plan.outputs.run_srsd }}
-      run_gecco: ${{ steps.plan.outputs.run_gecco }}
-      run_llmsrbench: ${{ steps.plan.outputs.run_llmsrbench }}
-    steps:
-      - name: Checkout RunSRBench
-        uses: actions/checkout@v4
-
-      - name: Plan requested suites and canonical time_limit label
-        id: plan
-        run: |
-          TIME_LABEL="$(python3 -c 'from benchmarks.common import parse_time_limit; import sys; print(parse_time_limit(sys.argv[1])[1])' "${{ inputs.time_limit }}")"
-          echo "time_label=${TIME_LABEL}" >> "$GITHUB_OUTPUT"
-          echo "Resolved time_limit label: ${TIME_LABEL}"
-          if [ "${{ inputs.smoke_test }}" = "true" ]; then
-            N_SHARDS=1
-          else
-            N_SHARDS="${{ inputs.num_shards }}"
-          fi
-          N_SHARDS_PAPERS=$(( N_SHARDS < 8 ? N_SHARDS : 8 ))
-          SHARD_LIST="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS}")"
-          SHARD_LIST_PAPERS="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS_PAPERS}")"
-          echo "num_shards=${N_SHARDS}" >> "$GITHUB_OUTPUT"
-          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT"
-          echo "num_shards_papers=${N_SHARDS_PAPERS}" >> "$GITHUB_OUTPUT"
-          echo "shard_list_papers=${SHARD_LIST_PAPERS}" >> "$GITHUB_OUTPUT"
-          echo "Resolved shards: ${SHARD_LIST} (papers: ${SHARD_LIST_PAPERS})"
-          SUITES=",${{ inputs.suites }},"
-          for s in digen pmlb_clf apo papers survival dependence boolean approx classic_sr srsd gecco llmsrbench; do
-            if [[ "$SUITES" == *",all,"* ]] || [[ "$SUITES" == *",$s,"* ]]; then
-              echo "run_${s}=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "run_${s}=false" >> "$GITHUB_OUTPUT"
-            fi
-          done
-
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
-        id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache public Python venv
-        id: cache-venv
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-
-      - name: Cache PMLB datasets
-        id: cache-pmlb
-        if: steps.plan.outputs.run_pmlb_clf == 'true' || steps.plan.outputs.run_apo == 'true'
-        uses: actions/cache@v4
-        with:
-          path: /home/runner/work/srbench_cache/pmlb
-          key: pmlb-v1
-
-      - name: Cache DIGEN repository
-        id: cache-digen
-        if: steps.plan.outputs.run_digen == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/digen
-          key: digen-${{ env.CACHE_VERSION }}
-
-      - name: Cache APOFront archive
-        id: cache-apo
-        if: steps.plan.outputs.run_apo == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/apo
-          key: apofront-${{ env.CACHE_VERSION }}
-
-      - name: Build public Python venv
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "${CACHE_ROOT}"
-          python -m venv "${CACHE_ROOT}/venv"
-          "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
-          "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
-
-      - name: Download PMLB datasets
-        if: (steps.plan.outputs.run_pmlb_clf == 'true' || steps.plan.outputs.run_apo == 'true') && steps.cache-pmlb.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /home/runner/work/srbench_cache
-          curl -fsSL -o "${RUNNER_TEMP}/pmlb_master.zip" \
-            https://huggingface.co/datasets/janoPig/pmlb/resolve/main/master.zip
-          unzip -q "${RUNNER_TEMP}/pmlb_master.zip" -d "${RUNNER_TEMP}"
-          rm -rf /home/runner/work/srbench_cache/pmlb
-          mv "${RUNNER_TEMP}/pmlb_master" /home/runner/work/srbench_cache/pmlb
-          rm -f "${RUNNER_TEMP}/pmlb_master.zip"
-
-      - name: Clone DIGEN benchmark datasets
-        if: steps.plan.outputs.run_digen == 'true' && steps.cache-digen.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "${CACHE_ROOT}"
-          rm -rf "${CACHE_ROOT}/digen"
-          git clone --depth 1 https://github.com/EpistasisLab/digen.git "${CACHE_ROOT}/digen"
-          (cd "${CACHE_ROOT}/digen" && git lfs pull 2>/dev/null || true)
-          FOUND="$(find "${CACHE_ROOT}/digen" -maxdepth 4 \( -name "digen*.tsv*" -o -name "digen*.csv*" -o -name "digen*.pkl*" \) | wc -l)"
-          echo "DIGEN dataset files in cloned repo: ${FOUND}"
-          if [ "${FOUND}" -eq 0 ]; then
-            echo "Exporting DIGEN datasets via digen package..."
-            python3 -m venv "${RUNNER_TEMP}/digen_venv"
-            "${RUNNER_TEMP}/digen_venv/bin/pip" install -q digen pandas || true
-            DIGEN_OUT="${CACHE_ROOT}/digen/exported" "${RUNNER_TEMP}/digen_venv/bin/python" - << 'PYEOF' || true
-          import os, pathlib, digen
-          out = pathlib.Path(os.environ["DIGEN_OUT"])
-          out.mkdir(parents=True, exist_ok=True)
-          b = digen.Benchmark()
-          for name in b.list_datasets():
-              df = b.load_dataset(name)
-              df.to_csv(out / f"{name}.tsv.gz", sep="\t", index=False, compression="gzip")
-          print("Exported", len(list(out.glob("*.tsv.gz"))), "DIGEN datasets")
-          PYEOF
-          fi
-
-      - name: Download APOFront Pareto archive
-        if: steps.plan.outputs.run_apo == 'true' && steps.cache-apo.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "${CACHE_ROOT}/apo"
-          curl -fsSL -o "${CACHE_ROOT}/apo/APO_MoreMetricsWithCode.zip" \
-            https://huggingface.co/datasets/fongks/APOFront/resolve/main/APO_MoreMetricsWithCode.zip
-
-  digen_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_digen == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/digen
-          key: digen-${{ env.CACHE_VERSION }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run DIGEN shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_digen.py \
-            --digen-dir "${CACHE_ROOT}/digen" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --seeds "0,1,2,3,4" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/digen_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_digen_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  pmlb_clf_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_pmlb_clf == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/work/srbench_cache/pmlb
-          key: pmlb-v1
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run PMLB Classification shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_pmlb_clf.py \
-            --pmlb-dir /home/runner/work/srbench_cache/pmlb/datasets \
-            --time-limit "${{ inputs.time_limit }}" \
-            --seeds "0,1,2" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/pmlb_clf_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_pmlb_clf_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  apo_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_apo == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        ops_mode: [apo, default]
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/work/srbench_cache/pmlb
-          key: pmlb-v1
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/apo
-          key: apofront-${{ env.CACHE_VERSION }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run APO benchmark (${{ matrix.ops_mode }}, shard ${{ matrix.shard }})
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_apo.py \
-            --pmlb-dir /home/runner/work/srbench_cache/pmlb/datasets \
-            --apo-cache "${CACHE_ROOT}/apo" \
-            --ops-mode "${{ matrix.ops_mode }}" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/apo_${{ matrix.ops_mode }}_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_apo_${{ matrix.ops_mode }}_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  classic_sr_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_classic_sr == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Classic SR Suite shard ${{ matrix.shard }} (Nguyen, Livermore, Constant, Keijzer, Vladislavleva, Korns, Jin)
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_classic_sr.py \
-            --time-limit "${{ inputs.time_limit }}" \
-            --seeds "0,1,2,3,4" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/classic_sr_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_classic_sr_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  srsd_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_srsd == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run SRSD-Feynman shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srsd.py \
-            --cache-dir "${RUNNER_TEMP}/srsd_cache" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/srsd_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_srsd_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  gecco_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_gecco == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run GECCO SRBench Competition shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_gecco.py \
-            --cache-dir "${RUNNER_TEMP}/gecco_cache" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/gecco_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_gecco_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  llmsr_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_llmsrbench == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run LLM-SRBench shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_llmsrbench.py \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/llmsrbench_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_llmsrbench_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  papers_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_papers == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list_papers) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Scientific Papers shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_papers.py \
-            --cache-dir "${RUNNER_TEMP}/papers_cache" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards_papers }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/papers_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_papers_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  survival_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_survival == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Survival Analysis shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_survival.py \
-            --cache-dir "${RUNNER_TEMP}/surv_cache" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --seeds "0,1,2,3,4" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/survival_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_survival_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  boolean_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_boolean == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Boolean/Fuzzy Logic shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_boolean.py \
-            --cache-dir "${RUNNER_TEMP}/bool_cache" \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/boolean_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_boolean_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  approx_matrix:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_approx == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare_public_env.outputs.shard_list) }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Function Approximation shard ${{ matrix.shard }}
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_approx.py \
-            --time-limit "${{ inputs.time_limit }}" \
-            --shard "${{ matrix.shard }}" \
-            --num-shards "${{ needs.prepare_public_env.outputs.num_shards }}" \
-            --n-jobs "$(nproc --all)" \
-            ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/approx_s${{ matrix.shard }}.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_approx_s${{ matrix.shard }}
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
-
-  dependence_job:
-    needs: prepare_public_env
-    if: needs.prepare_public_env.outputs.run_dependence == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/venv
-          key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Install hroch2
-        env:
-          HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
-        run: |
-          chmod +x scripts/install_target_repo.sh
-          ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run Nonlinear Dependence Screening benchmark
-        env:
-          HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
-        run: |
-          SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
-          mkdir -p "${RUNNER_TEMP}/out"
-          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_dependence.py ${SMOKE_FLAG} --out "${RUNNER_TEMP}/out/dependence.csv"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench_dependence
-          path: ${{ runner.temp }}/out
-          if-no-files-found: error
+  srbench:
+    if: ${{ inputs.run_srbench }}
+    uses: ./.github/workflows/sr_bench.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      regressor: HROCH2
+      time_limit: ${{ inputs.time_limit }}
+      suite: all
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      run_notebooks: true
+      smoke_test: ${{ inputs.smoke_test }}
+    secrets: inherit
+  srbench2025:
+    if: ${{ inputs.run_srbench2025 }}
+    uses: ./.github/workflows/bench_srbench2025.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  pisr:
+    if: ${{ inputs.run_pisr }}
+    uses: ./.github/workflows/bench_pisr.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  odebench:
+    if: ${{ inputs.run_odebench }}
+    uses: ./.github/workflows/bench_odebench.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  srsd:
+    if: ${{ inputs.run_srsd }}
+    uses: ./.github/workflows/bench_srsd.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  llmsrbench:
+    if: ${{ inputs.run_llmsrbench }}
+    uses: ./.github/workflows/bench_llmsrbench.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  apo:
+    if: ${{ inputs.run_apo }}
+    uses: ./.github/workflows/bench_apo.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  classic_sr:
+    if: ${{ inputs.run_classic_sr }}
+    uses: ./.github/workflows/bench_classic_sr.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  gecco:
+    if: ${{ inputs.run_gecco }}
+    uses: ./.github/workflows/bench_gecco.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  openml_ctr23:
+    if: ${{ inputs.run_openml_ctr23 }}
+    uses: ./.github/workflows/bench_openml_ctr23.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  digen:
+    if: ${{ inputs.run_digen }}
+    uses: ./.github/workflows/bench_digen.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  pmlb_clf:
+    if: ${{ inputs.run_pmlb_clf }}
+    uses: ./.github/workflows/bench_pmlb_clf.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  papers:
+    if: ${{ inputs.run_papers }}
+    uses: ./.github/workflows/bench_papers.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  survival:
+    if: ${{ inputs.run_survival }}
+    uses: ./.github/workflows/bench_survival.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  boolean:
+    if: ${{ inputs.run_boolean }}
+    uses: ./.github/workflows/bench_boolean.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  approx:
+    if: ${{ inputs.run_approx }}
+    uses: ./.github/workflows/bench_approx.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      num_shards: ${{ inputs.num_shards }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
+  dependence:
+    if: ${{ inputs.run_dependence }}
+    uses: ./.github/workflows/bench_dependence.yml
+    with:
+      repository: ${{ inputs.repository }}
+      commit: ${{ inputs.commit }}
+      time_limit: ${{ inputs.time_limit }}
+      rebuild_native: ${{ inputs.rebuild_native }}
+      extra_params: ${{ inputs.extra_params }}
+      smoke_test: ${{ inputs.smoke_test }}
+      skip_report: true
+    secrets: inherit
 
   aggregate_report:
-    needs:
-      - prepare_public_env
-      - digen_matrix
-      - pmlb_clf_matrix
-      - apo_matrix
-      - classic_sr_matrix
-      - srsd_matrix
-      - gecco_matrix
-      - llmsr_matrix
-      - papers_matrix
-      - survival_matrix
-      - boolean_matrix
-      - approx_matrix
-      - dependence_job
-    if: always()
+    needs: [srbench2025, pisr, odebench, srsd, llmsrbench, apo, classic_sr, gecco, openml_ctr23, digen, pmlb_clf, papers, survival, boolean, approx, dependence]
+    if: always() && (inputs.run_srbench2025 || inputs.run_pisr || inputs.run_odebench || inputs.run_srsd || inputs.run_llmsrbench || inputs.run_apo || inputs.run_classic_sr || inputs.run_gecco || inputs.run_openml_ctr23 || inputs.run_digen || inputs.run_pmlb_clf || inputs.run_papers || inputs.run_survival || inputs.run_boolean || inputs.run_approx || inputs.run_dependence)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -806,28 +379,37 @@ jobs:
         with:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
-          fail-on-cache-miss: true
-      - name: Download all benchmark shard artifacts
-        uses: actions/download-artifact@v4
+      - name: Ensure public Python venv exists
+        run: |
+          if [ ! -x "${CACHE_ROOT}/venv/bin/python" ]; then
+            mkdir -p "${CACHE_ROOT}"
+            python -m venv "${CACHE_ROOT}/venv"
+            "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
+            "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
+          fi
+      - uses: actions/download-artifact@v4
         with:
           pattern: bench_*
           merge-multiple: true
-          path: ${{ runner.temp }}/bench_raw
-      - name: Generate BENCHMARK_REPORT.md, figures, notebook, and Job Summary
+          path: ${{ runner.temp }}/all_raw
+      - name: Generate unified BENCHMARK_REPORT.md, plots, notebook, and Job Summary
         run: |
+          TIME_LABEL="$("${CACHE_ROOT}/venv/bin/python" -c 'from benchmarks.common import parse_time_limit; import sys; print(parse_time_limit(sys.argv[1])[1])' "${{ inputs.time_limit }}")"
+          echo "time_label=${TIME_LABEL}" >> "$GITHUB_ENV"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/generate_report.py \
-            --input-dir "${RUNNER_TEMP}/bench_raw" \
+            --input-dir "${RUNNER_TEMP}/all_raw" \
             --out-dir "${RUNNER_TEMP}/report" \
-            --label "HROCH2_${{ needs.prepare_public_env.outputs.time_label }} @ ${{ inputs.commit }}" \
+            --label "${TIME_LABEL} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
           cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
-          BENCHMARKS_REPORT_DIR="${RUNNER_TEMP}/report" \
-            "${CACHE_ROOT}/venv/bin/python" scripts/run_notebook.py \
-            "${RUNNER_TEMP}/report/benchmarks_report.ipynb" \
-            --cwd "${RUNNER_TEMP}/report"
-      - name: Upload unified benchmark report artifact
-        uses: actions/upload-artifact@v4
+          "${CACHE_ROOT}/venv/bin/python" -c "
+          import json, pathlib
+          nb = json.loads(pathlib.Path('${RUNNER_TEMP}/report/benchmarks_report.ipynb').read_text(encoding='utf-8'))
+          assert nb.get('nbformat') == 4 and len(nb.get('cells', [])) >= 4
+          print('Verified report notebook cells:', len(nb['cells']))
+          "
+      - uses: actions/upload-artifact@v4
         with:
-          name: hroch2_benchmarks_report_${{ needs.prepare_public_env.outputs.time_label }}
+          name: benchmark_report_${{ env.time_label }}
           path: ${{ runner.temp }}/report
           if-no-files-found: error
