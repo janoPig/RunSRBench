@@ -35,6 +35,7 @@ FUNCTIONS = [
     ("sigmoid_m4_4", -4.0, 4.0, _sigmoid),
     ("erf_m2_2", -2.0, 2.0, erf),
 ]
+FUNC_MAP = {name: fn for name, _, _, fn in FUNCTIONS}
 
 PROFILES = [
     (
@@ -54,7 +55,6 @@ def eval_approx_task(
     fname: str,
     lo: float,
     hi: float,
-    fn,
     prof_name: str,
     ops_str: str,
     op_w: dict[str, float],
@@ -65,6 +65,7 @@ def eval_approx_task(
 ) -> dict:
     from hroch2 import SymbolicRegressor
 
+    fn = FUNC_MAP[fname]
     x_tr = np.linspace(lo, hi, 128).reshape(-1, 1)
     y_tr = np.asarray(fn(x_tr[:, 0]), dtype=np.float64)
     x_te = np.linspace(lo, hi, 1024).reshape(-1, 1)
@@ -119,8 +120,8 @@ def main() -> int:
     funcs = FUNCTIONS[:3] if args.smoke else FUNCTIONS
     tasks = shard_items(
         [
-            (fname, lo, hi, fn, prof_name, ops_str, op_w)
-            for fname, lo, hi, fn in funcs
+            (fname, lo, hi, prof_name, ops_str, op_w)
+            for fname, lo, hi, _ in funcs
             for prof_name, ops_str, op_w in PROFILES
         ],
         args.shard,
@@ -129,9 +130,9 @@ def main() -> int:
     print(f"[approx] Running {len(tasks)} tasks (shard {args.shard}/{args.num_shards}, time={time_label}, n_jobs={args.n_jobs})")
     records = Parallel(n_jobs=args.n_jobs)(
         delayed(eval_approx_task)(
-            fname, lo, hi, fn, prof_name, ops_str, op_w, time_sec, time_label, args.seed, extra
+            fname, lo, hi, prof_name, ops_str, op_w, time_sec, time_label, args.seed, extra
         )
-        for fname, lo, hi, fn, prof_name, ops_str, op_w in tasks
+        for fname, lo, hi, prof_name, ops_str, op_w in tasks
     )
     save_records(records, args.out)
     return 0
