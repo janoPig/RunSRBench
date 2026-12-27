@@ -36,6 +36,7 @@ from benchmarks.common import (
     save_records,
     shard_items,
     sympy_locals_for_hroch,
+    sympy_timeout,
 )
 
 SRSD_REPOS = [
@@ -194,19 +195,21 @@ def compute_srsd_ned_and_exact(
 
     # Check exact symbolic equivalence first (handles algebraically equivalent forms like x0*(x1+x2) vs x0*x1+x0*x2)
     is_exact = False
-    if np.isfinite(nmse) and nmse < 1e-6:
+    if np.isfinite(nmse) and nmse < 1e-6 and len(pred_str) <= 500:
         try:
-            diff = sp.simplify(sp.nsimplify(pred_expr - gt_expr, tolerance=1e-4, rational=False))
-            if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-6):
-                is_exact = True
+            with sympy_timeout(5):
+                diff = sp.simplify(pred_expr - gt_expr, ratio=1)
+                if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-6):
+                    is_exact = True
         except Exception:
             pass
         if not is_exact and nmse < 1e-10:
             # Also check ratio ~ 1 for multiplicative equivalence when constants have slight rounding
             try:
-                ratio = sp.simplify(sp.nsimplify(pred_expr / gt_expr, tolerance=1e-3, rational=False))
-                if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
-                    is_exact = True
+                with sympy_timeout(5):
+                    ratio = sp.simplify(pred_expr / gt_expr, ratio=1)
+                    if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
+                        is_exact = True
             except Exception:
                 pass
 

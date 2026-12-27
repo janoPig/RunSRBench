@@ -136,6 +136,47 @@ def patch_analyze_noise_check(srbench_dir: pathlib.Path) -> None:
         print(f"Patched target-noise json check in {path}")
 
 
+def patch_analyze_local_runner(srbench_dir: pathlib.Path) -> None:
+    """Use sys.executable and propagate non-zero exit codes in analyze.py --local."""
+    path = srbench_dir / "experiment" / "analyze.py"
+    if not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
+    changed = False
+
+    old_cmd = "                all_commands.append('python {SCRIPT}.py '\n"
+    new_cmd = "                all_commands.append(sys.executable + ' {SCRIPT}.py '\n"
+    if old_cmd in text:
+        text = text.replace(old_cmd, new_cmd, 1)
+        changed = True
+
+    old_local = (
+        "    if args.LOCAL:\n"
+        "        # run locally  \n"
+        "        Parallel(n_jobs=args.N_JOBS)(delayed(os.system)(run_cmd)\n"
+        "                                 for run_cmd in all_commands)\n"
+    )
+    new_local = (
+        "    if args.LOCAL:\n"
+        "        # run locally and fail loudly on non-zero exit codes\n"
+        "        rc_list = Parallel(n_jobs=args.N_JOBS)(delayed(os.system)(run_cmd)\n"
+        "                                 for run_cmd in all_commands)\n"
+        "        failed = [(cmd, rc) for cmd, rc in zip(all_commands, rc_list) if rc != 0]\n"
+        "        if failed:\n"
+        "            print(f'ERROR: {len(failed)}/{len(all_commands)} commands failed')\n"
+        "            for cmd, rc in failed[:5]:\n"
+        "                print(f'  rc={rc}: {cmd}')\n"
+        "            sys.exit(1)\n"
+    )
+    if old_local in text:
+        text = text.replace(old_local, new_local, 1)
+        changed = True
+
+    if changed:
+        path.write_text(text, encoding="utf-8")
+        print(f"Patched --local runner (sys.executable + exit code check) in {path}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("srbench_dir", type=pathlib.Path, nargs="?")
@@ -162,6 +203,7 @@ def main() -> int:
         defaults.append(installed_name)
     patch_collate_blackbox(srbench_dir, defaults)
     patch_analyze_noise_check(srbench_dir)
+    patch_analyze_local_runner(srbench_dir)
     (srbench_dir / "results").mkdir(parents=True, exist_ok=True)
     return 0
 
