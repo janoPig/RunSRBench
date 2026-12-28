@@ -48,7 +48,7 @@ All selected suites run in parallel via reusable workflows (`workflow_call`), an
 
 ### 3. Optional repository secrets
 - If benchmarking a **private** target repository, add a read-only Fine-grained PAT (`Contents: Read-only` + `Actions: Read-only` for prebuilt CI wheel reuse) as repository secret `HROCH2_TOKEN`. Actions caches store only public datasets and Python environments; worker jobs restore caches read-only.
-- If a Hugging Face benchmark dataset requires authentication or higher rate limits, optionally configure `HF_TOKEN`.
+- **Hugging Face `HF_TOKEN`**: Required for **`bench_llmsrbench.yml`** (`nnheui/llm-srbench` is a gated dataset — accept its terms on [Hugging Face](https://huggingface.co/datasets/nnheui/llm-srbench) first, then save a read-only HF token as repository secret `HF_TOKEN`). Optional (but recommended for higher rate limits) for `bench_srsd.yml` and `bench_apo.yml`.
 
 ---
 

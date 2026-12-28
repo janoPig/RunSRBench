@@ -130,6 +130,21 @@ jobs:
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
+      - name: Cache GECCO Zenodo 2023 archive
+        id: cache-gecco
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/gecco
+          key: gecco-zenodo-8283005-${{ env.CACHE_VERSION }}
+
+      - name: Download GECCO SRBench Competition 2023 Zenodo archive
+        if: steps.cache-gecco.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${CACHE_ROOT}/gecco"
+          curl -fsSL --retry 3 --retry-delay 5 \
+            -o "${CACHE_ROOT}/gecco/srbench-competition-2023.zip" \
+            "https://zenodo.org/records/8283005/files/srbench-competition-2023.zip?download=1" || true
+
   run:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -148,6 +163,10 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
           fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/gecco
+          key: gecco-zenodo-8283005-${{ env.CACHE_VERSION }}
       - name: Install target regressor
         env:
           HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
@@ -163,7 +182,7 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_gecco.py \
-            --cache-dir "${RUNNER_TEMP}/gecco_cache" \
+            --cache-dir "${CACHE_ROOT}/gecco" \
             --time-limit "${{ inputs.time_limit }}" \
             --seeds "23654,15795,860,5390,16850" \
             --shard "${{ matrix.shard }}" \
@@ -204,6 +223,7 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
       - uses: actions/upload-artifact@v4
         with:
           name: report_gecco_${{ needs.prepare.outputs.time_label }}

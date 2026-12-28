@@ -328,6 +328,9 @@ def main() -> int:
         delayed(eval_paper)(spec, args.cache_dir, time_sec, time_label, args.seed, extra) for spec in specs
     )
     records = [row for grp in nested for row in grp]
+    if specs and all(r.get("algorithm") == "ERROR" for r in records):
+        errs = "; ".join(f"{r.get('dataset')}: {r.get('error')}" for r in records[:3])
+        raise RuntimeError(f"All paper datasets in this shard failed to load: {errs}")
     save_records(records, args.out)
     return 0
 

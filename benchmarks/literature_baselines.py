@@ -62,7 +62,7 @@ CITATIONS: dict[str, Citation] = {
         year=2023,
         title="SRBench Competition 2023 - Datasets, Scripts, and Results",
         venue="Zenodo Archive",
-        url="https://zenodo.org/records/8283431",
+        url="https://zenodo.org/records/8283005",
     ),
     "digen2022": Citation(
         key="digen2022",

@@ -177,18 +177,6 @@ def section_pmlb_clf(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
                 ast=("ast_length", "median"),
                 time_s=("fit_time_s", "median"),
             )
-            .sort_values("balanced_accuracy" if "balanced_accuracy" in ds.columns else "bal_acc", ascending=False)
-            if False
-            else ds.groupby("algorithm", as_index=False)
-            .agg(
-                datasets=("dataset", "nunique"),
-                auroc=("auroc", "mean"),
-                bal_acc=("balanced_accuracy", "mean"),
-                f1=("f1_macro", "mean"),
-                logloss=("log_loss", "mean"),
-                ast=("ast_length", "median"),
-                time_s=("fit_time_s", "median"),
-            )
             .sort_values("bal_acc", ascending=False)
         )
         rows = [
@@ -383,6 +371,27 @@ def section_papers(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         )
         lines.append("")
 
+    if not reg_df.empty or not clf_df.empty:
+        plot_rows: list[dict] = []
+        for _, r in reg_df.iterrows():
+            val = float(r.get("r2_zero", max(0.0, float(r.get("r2", float("nan"))))))
+            if np.isfinite(val):
+                plot_rows.append({"Dataset": str(r["dataset"]), "Algorithm": str(r["algorithm"]), "Score": val})
+        for _, r in clf_df.iterrows():
+            val = float(r.get("auroc", float("nan")))
+            if np.isfinite(val):
+                plot_rows.append({"Dataset": str(r["dataset"]), "Algorithm": str(r["algorithm"]), "Score": val})
+        if plot_rows:
+            pdf = pd.DataFrame(plot_rows)
+            fig, ax = plt.subplots(figsize=(8.5, max(3.8, 0.5 * pdf["Dataset"].nunique())))
+            sns.barplot(data=pdf, y="Dataset", x="Score", hue="Algorithm", ax=ax)
+            ax.set_xlim(0.0, 1.05)
+            ax.set_title("Scientific Papers Benchmark — Test R² (Reg) / AUROC (Clf)")
+            ax.set_xlabel("Test Score (R² ≥ 0 or AUROC)")
+            ax.set_ylabel("")
+            _save_fig(fig, fig_dir / "papers_summary.png")
+            lines.extend(["![Scientific Papers Summary](figs/papers_summary.png)", ""])
+
     h_reg = reg_df[reg_df["algorithm"].str.startswith("HROCH2")]
     h_clf = clf_df[clf_df["algorithm"].str.startswith("HROCH2")]
     summary_parts = []
@@ -536,6 +545,14 @@ def section_boolean(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         + [fmt_num(df[df["algorithm"].str.contains("FUZZY")]["ast_length"].median(), 1)]
     )
 
+    fig, ax = plt.subplots(figsize=(8.5, max(3.8, 0.55 * len(piv))))
+    sns.barplot(data=df, y="dataset", x="accuracy", hue="algorithm", ax=ax)
+    ax.set_xlim(0.4, 1.05)
+    ax.set_title("Boolean & Fuzzy Logic Classification — Test Accuracy")
+    ax.set_xlabel("Test Accuracy")
+    ax.set_ylabel("")
+    _save_fig(fig, fig_dir / "boolean_accuracy.png")
+
     h_f_alg = next((a for a in algs if "FUZZY" in a), algs[0])
     base_algs = [a for a in algs if not a.startswith("HROCH2")]
     best_b = max(base_algs, key=lambda a: piv[a].mean()) if base_algs else None
@@ -557,6 +574,8 @@ def section_boolean(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             rows,
             ["---"] + ["---:"] * (len(algs) + 1),
         ),
+        "",
+        "![Boolean & Fuzzy Logic Accuracy](figs/boolean_accuracy.png)",
         "",
     ]
     return "\n".join(lines), exec_row
@@ -865,6 +884,29 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         for _, r in agg.iterrows()
     ]
 
+    plot_rows = []
+    for _, r in agg.iterrows():
+        plot_rows.append({"Split": str(r["split"]), "Metric": "ID Acc@0.1 (%)", "Accuracy (%)": float(r["id_acc01"])})
+        if np.isfinite(float(r["ood_acc01"])):
+            plot_rows.append({"Split": str(r["split"]), "Metric": "OOD Acc@0.1 (%)", "Accuracy (%)": float(r["ood_acc01"])})
+    if plot_rows:
+        fig, ax = plt.subplots(figsize=(8.5, 4.2))
+        sns.barplot(data=pd.DataFrame(plot_rows), x="Split", y="Accuracy (%)", hue="Metric", ax=ax)
+        ax.set_ylim(0, 105)
+        ax.set_title(f"LLM-SRBench ({alg_name}) — ID & OOD Accuracy (NMSE < 0.1)")
+        ax.tick_params(axis="x", rotation=18)
+        _save_fig(fig, fig_dir / "llmsrbench_accuracy.png")
+
+    is_synth = bool(df["dataset"].astype(str).str.startswith("synth_").any())
+    synth_warn = (
+        [
+            "",
+            "> **WARNING**: Offline synthetic fallback datasets detected (`synth_*`). These results are NOT from the official 239 `nnheui/llm-srbench` problems.",
+        ]
+        if is_synth
+        else []
+    )
+
     tot_id = 100.0 * float(df["id_acc_01"].mean())
     tot_ood = 100.0 * float(df["ood_acc_01"].mean())
     exec_row = [
@@ -878,12 +920,15 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         f"## LLM-SRBench Scientific Equation Discovery — {cite('llmsrbench2025')} ({_bold_if_hroch(alg_name)})",
         "",
         f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` + 4 `lsr_synth` domains: biology, chemistry, materials, physics oscillations; {cite('llmsrbench2025')}), evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** test splits (`Acc@0.1` = fraction of problems with $\\text{{NMSE}} < 0.1$). Note: `HROCH2` operates purely on numerical `(X, y)` arrays in seconds on 1 CPU thread without variable-name text prompts or LLM API calls.",
+        *synth_warn,
         "",
         md_table(
             ["Split", "Problems", "ID Acc@0.1", "ID Acc@1e-4", "OOD Acc@0.1", "Med ID $R^2$", "Med OOD $R^2$", "Med AST"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
+        "",
+        "![LLM-SRBench Accuracy](figs/llmsrbench_accuracy.png)",
         "",
         "### Published Literature Reference on LLM-SRBench",
         "",
@@ -1257,8 +1302,8 @@ def main() -> int:
 
     suites = load_all_suites(args.input_dir)
     if not suites:
-        print("WARNING: No benchmark results found in", args.input_dir)
-        return 0
+        print("ERROR: No benchmark results found in", args.input_dir, file=sys.stderr)
+        return 1
 
     data_dir = args.out_dir / "data"
     fig_dir = args.out_dir / "figs"

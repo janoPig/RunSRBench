@@ -208,6 +208,11 @@ def main() -> int:
     parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--no-baselines", action="store_true")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument(
+        "--allow-synthetic-fallback",
+        action="store_true",
+        help="Explicitly allow synthetic DIGEN-style fallback for local offline testing",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -237,9 +242,17 @@ def main() -> int:
                 has_real_data = True
                 tasks = shard_items([(name, X, y, f) for name, X, y in loaded for f in folds], args.shard, args.num_shards)
     if not has_real_data:
-        print("WARNING: DIGEN datasets not found locally; using synthetic DIGEN-style fallback datasets.")
-        loaded = make_synthetic_fallback_datasets()
-        tasks = shard_items([(name, X, y, f) for name, X, y in loaded for f in folds], args.shard, args.num_shards)
+        if args.allow_synthetic_fallback:
+            print("WARNING: DIGEN datasets not found locally; using explicit synthetic DIGEN-style fallback datasets.")
+            loaded = make_synthetic_fallback_datasets()
+            tasks = shard_items([(name, X, y, f) for name, X, y in loaded for f in folds], args.shard, args.num_shards)
+        else:
+            print(
+                f"[digen] ERROR: No DIGEN dataset files found in '{args.digen_dir}'. "
+                f"Clone https://github.com/EpistasisLab/digen or pass --allow-synthetic-fallback for local smoke tests.",
+                file=sys.stderr,
+            )
+            return 1
 
     print(f"[digen] Running {len(tasks)} CV-fold tasks (shard {args.shard}/{args.num_shards}, n_splits={n_splits}, n_jobs={args.n_jobs})")
 

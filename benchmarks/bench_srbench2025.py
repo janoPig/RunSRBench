@@ -79,21 +79,25 @@ SRBENCH_SEEDS_30: list[int] = [
 ]
 
 
-def load_pmlb_regression(dataset: str, pmlb_dir: Path | None) -> tuple[np.ndarray, np.ndarray]:
-    if pmlb_dir is not None:
-        local = pmlb_dir / "datasets" / dataset / f"{dataset}.tsv.gz"
-        if not local.exists():
-            local = pmlb_dir / dataset / f"{dataset}.tsv.gz"
-        if local.exists():
-            df = pd.read_csv(local, sep="\t")
-            X = df.drop(columns=["target"]).to_numpy(dtype=np.float64)
-            y = df["target"].to_numpy(dtype=np.float64)
-            return X, y
+def load_pmlb_regression(
+    dataset: str,
+    pmlb_dir: Path | None,
+    fp_cache_dir: Path | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    for base in (fp_cache_dir, pmlb_dir):
+        if base is None:
+            continue
+        for local in (base / "datasets" / dataset / f"{dataset}.tsv.gz", base / dataset / f"{dataset}.tsv.gz"):
+            if local.exists() and local.stat().st_size > 512:
+                df = pd.read_csv(local, sep="\t")
+                X = df.drop(columns=["target"]).to_numpy(dtype=np.float64)
+                y = df["target"].to_numpy(dtype=np.float64)
+                return X, y
 
     try:
         from pmlb import fetch_data
 
-        cache = str(pmlb_dir / "datasets") if pmlb_dir is not None else None
+        cache = str(fp_cache_dir or (pmlb_dir / "datasets" if pmlb_dir is not None else "")) or None
         df = fetch_data(dataset, return_X_y=False, local_cache_dir=cache)
     except Exception:
         url = f"https://github.com/EpistasisLab/pmlb/raw/master/datasets/{dataset}/{dataset}.tsv.gz"
@@ -108,6 +112,7 @@ def eval_srbench2025_task(
     dataset: str,
     seed: int,
     pmlb_dir: Path | None,
+    fp_cache_dir: Path | None,
     time_sec: float,
     time_label: str,
     max_train: int,
@@ -116,7 +121,7 @@ def eval_srbench2025_task(
 ) -> list[dict]:
     from hroch2 import SymbolicRegressor
 
-    X, y = load_pmlb_regression(dataset, pmlb_dir)
+    X, y = load_pmlb_regression(dataset, pmlb_dir, fp_cache_dir=fp_cache_dir)
     ok = np.all(np.isfinite(X), axis=1) & np.isfinite(y)
     X, y = X[ok], y[ok]
 
@@ -215,6 +220,7 @@ def eval_srbench2025_task(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pmlb-dir", type=Path, default=None)
+    parser.add_argument("--fp-cache-dir", type=Path, default=None, help="Cache dir for First-Principles PMLB datasets")
     parser.add_argument("--time-limit", type=str, default="1s")
     parser.add_argument("--n-seeds", type=int, default=30, help="Number of official SRBench seeds (default: 30)")
     parser.add_argument("--max-train", type=int, default=10000)
@@ -223,16 +229,28 @@ def main() -> int:
     parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--no-baselines", action="store_true")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--prefetch-only", action="store_true", help="Prefetch all 24 SRBench 2025 datasets into cache and exit")
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
-
-    extra = load_extra_params()
-    time_sec, time_label = parse_time_limit(args.time_limit)
 
     datasets = (
         [("blackbox", d) for d in SRBENCH2025_BLACKBOX]
         + [("first_principles", d) for d in SRBENCH2025_FIRST_PRINCIPLES]
     )
+
+    if args.prefetch_only:
+        if args.fp_cache_dir is not None:
+            args.fp_cache_dir.mkdir(parents=True, exist_ok=True)
+        for _trk, ds in datasets:
+            X, y = load_pmlb_regression(ds, args.pmlb_dir, fp_cache_dir=args.fp_cache_dir)
+            print(f"[srbench2025] Prefetched {ds}: X={X.shape}, y={y.shape}")
+        return 0
+
+    if args.out is None:
+        parser.error("--out is required unless --prefetch-only is specified")
+
+    extra = load_extra_params()
+    time_sec, time_label = parse_time_limit(args.time_limit)
     seeds = SRBENCH_SEEDS_30[: max(1, min(args.n_seeds, len(SRBENCH_SEEDS_30)))]
     if args.smoke:
         datasets = [("blackbox", SRBENCH2025_BLACKBOX[0]), ("blackbox", SRBENCH2025_BLACKBOX[4]),
@@ -247,7 +265,7 @@ def main() -> int:
 
     nested = Parallel(n_jobs=args.n_jobs)(
         delayed(eval_srbench2025_task)(
-            trk, ds, s, args.pmlb_dir, time_sec, time_label, args.max_train, extra,
+            trk, ds, s, args.pmlb_dir, args.fp_cache_dir, time_sec, time_label, args.max_train, extra,
             run_baselines=(not args.no_baselines and s == seeds[0]),
         )
         for trk, ds, s in work

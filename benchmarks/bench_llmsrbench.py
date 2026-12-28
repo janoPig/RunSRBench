@@ -4,9 +4,15 @@ Evaluates HROCH2 across the 239 scientific equation discovery problems of nnheui
 (lsr_transform + lsr_synth_{bio_pop_growth, chem_react, matsci, phys_osc}), measuring
 in-domain (ID) and out-of-distribution (OOD) R2/NMSE, Acc@0.1 (NMSE < 0.1), and AST complexity.
 
-Note: nnheui/llm-srbench on Hugging Face may require accepting dataset terms with an HF_TOKEN
-environment variable. If unavailable, this runner logs a clear notice and optionally runs
-a compact built-in synthetic scientific fallback when --smoke is passed.
+Official storage format in nnheui/llm-srbench (verified against deep-symbolic-mathematics/llm-srbench):
+  - Metadata tables: `data/{split}-00000-of-00001.parquet` (columns: name, expression, symbols, ...)
+  - Numerical sample arrays: `lsr_bench_data.hdf5`
+      * `/lsr_transform/{name}` -> datasets `train`, `test` (optional `ood_test`)
+      * `/lsr_synth/{domain}/{name}` -> datasets `train_data`, `id_test_data`, `ood_test_data`
+      * In every 2D array, column 0 is target y and columns 1.. are inputs X.
+
+Note: nnheui/llm-srbench is gated on Hugging Face (`gated: auto`). Accept terms at
+https://huggingface.co/datasets/nnheui/llm-srbench and set HF_TOKEN in the environment.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ import time
 import warnings
 
 import numpy as np
+import pandas as pd
 from joblib import Parallel, delayed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +34,7 @@ if str(ROOT) not in sys.path:
 
 from benchmarks.common import load_extra_params, parse_time_limit, regression_metrics, save_records, shard_items
 
+REPO_ID = "nnheui/llm-srbench"
 LLMSR_SPLITS = (
     "lsr_transform",
     "lsr_synth_bio_pop_growth",
@@ -36,102 +44,158 @@ LLMSR_SPLITS = (
 )
 
 
-def _extract_xy(split_obj: object) -> tuple[np.ndarray, np.ndarray] | None:
-    """Convert an LLM-SRBench data split (2D list/array or dict with inputs/outputs) into (X, y)."""
-    if split_obj is None:
+def _split_to_hdf5_prefix(split_name: str) -> str:
+    if split_name == "lsr_transform":
+        return "/lsr_transform"
+    if split_name.startswith("lsr_synth_"):
+        domain = split_name[len("lsr_synth_") :]
+        return f"/lsr_synth/{domain}"
+    return f"/{split_name}"
+
+
+def _extract_xy(arr_obj: object) -> tuple[np.ndarray, np.ndarray] | None:
+    """Convert an LLM-SRBench 2D sample array (col 0 = target y, cols 1.. = inputs X) into (X, y)."""
+    if arr_obj is None:
         return None
-    if isinstance(split_obj, dict):
-        if "inputs" in split_obj and "outputs" in split_obj:
-            X = np.asarray(split_obj["inputs"], dtype=np.float64)
-            y = np.asarray(split_obj["outputs"], dtype=np.float64).ravel()
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            return X, y
-        # Column-oriented dict: target is typically the first or last column (check common names).
-        keys = list(split_obj.keys())
-        if len(keys) >= 2:
-            arr = np.column_stack([np.asarray(split_obj[k], dtype=np.float64).ravel() for k in keys])
-            return arr[:, 1:], arr[:, 0]
-        return None
-    arr = np.asarray(split_obj, dtype=np.float64)
-    if arr.ndim == 2 and arr.shape[1] >= 2:
-        # In LLM-SRBench HDF5/HF tables, column 0 is target (e.g. dP/dt or y) and columns 1.. are inputs;
-        # verify via symbol ordering when provided by caller.
+    arr = np.asarray(arr_obj, dtype=np.float64)
+    if arr.ndim == 2 and arr.shape[1] >= 2 and arr.shape[0] >= 1:
         return arr[:, 1:], arr[:, 0]
     return None
 
 
-def load_llmsrbench_problems(splits: list[str], smoke: bool) -> list[dict]:
-    """Load LLM-SRBench problems from HuggingFace nnheui/llm-srbench (uses HF_TOKEN if set)."""
-    try:
-        from datasets import load_dataset
-    except ImportError as exc:
-        print(f"[llmsrbench] WARNING: 'datasets' package not installed: {exc}")
-        return []
+def _resolve_hf_token() -> str | None:
+    tok = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    return tok or None
 
-    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or None
+
+def prefetch_llmsrbench_files(cache_dir: Path, splits: list[str]) -> tuple[Path, dict[str, Path]]:
+    """Download `lsr_bench_data.hdf5` and split metadata parquets into `cache_dir` (or reuse cached copies)."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    h5_local = cache_dir / "lsr_bench_data.hdf5"
+    parquet_paths: dict[str, Path] = {}
+
+    missing_files: list[str] = []
+    if not h5_local.is_file() or h5_local.stat().st_size == 0:
+        missing_files.append("lsr_bench_data.hdf5")
+    for split_name in splits:
+        rel = f"data/{split_name}-00000-of-00001.parquet"
+        p = cache_dir / rel
+        parquet_paths[split_name] = p
+        if not p.is_file() or p.stat().st_size == 0:
+            missing_files.append(rel)
+
+    if not missing_files:
+        return h5_local, parquet_paths
+
+    try:
+        from huggingface_hub import hf_hub_download
+    except ImportError as exc:
+        raise RuntimeError(f"'huggingface_hub' package is required to download {REPO_ID}: {exc}") from exc
+
+    token = _resolve_hf_token()
+    for rel in missing_files:
+        try:
+            hf_hub_download(
+                repo_id=REPO_ID,
+                filename=rel,
+                repo_type="dataset",
+                token=token,
+                local_dir=str(cache_dir),
+            )
+        except Exception as exc:
+            msg = str(exc).lower()
+            if any(k in msg for k in ("gated", "authenticated", "401", "403", "restricted", "access")):
+                raise RuntimeError(
+                    f"Cannot download '{rel}' from gated Hugging Face dataset '{REPO_ID}'. "
+                    f"Accept dataset terms at https://huggingface.co/datasets/{REPO_ID} and configure "
+                    f"a valid HF_TOKEN secret/environment variable. Original error: {exc}"
+                ) from exc
+            raise RuntimeError(f"Failed to download '{rel}' from Hugging Face '{REPO_ID}': {exc}") from exc
+
+    return h5_local, parquet_paths
+
+
+def load_llmsrbench_problems(cache_dir: Path, splits: list[str], smoke: bool) -> list[dict]:
+    """Load LLM-SRBench problems by joining metadata parquet rows with `lsr_bench_data.hdf5` arrays."""
+    try:
+        import h5py
+    except ImportError as exc:
+        raise RuntimeError(f"'h5py' package is required to read lsr_bench_data.hdf5: {exc}") from exc
+
+    h5_path, parquet_paths = prefetch_llmsrbench_files(cache_dir, splits)
     problems: list[dict] = []
 
-    for split_name in splits:
-        try:
-            ds = load_dataset("nnheui/llm-srbench", split=split_name, token=token)
-        except Exception as exc1:
-            msg1 = str(exc1).lower()
-            if "gated" in msg1 or "authenticated" in msg1 or "401" in msg1 or "403" in msg1:
-                print(
-                    f"[llmsrbench] WARNING: nnheui/llm-srbench is gated on HuggingFace "
-                    f"(accept terms at https://huggingface.co/datasets/nnheui/llm-srbench and set HF_TOKEN secret): {exc1}"
-                )
-                break
-            try:
-                ds_dict = load_dataset("nnheui/llm-srbench", split_name, token=token)
-                first_key = next(iter(ds_dict.keys()))
-                ds = ds_dict[first_key]
-            except Exception as exc2:
-                print(
-                    f"[llmsrbench] WARNING: Could not load split '{split_name}' from nnheui/llm-srbench: {exc1} / {exc2}"
-                )
-                continue
+    with h5py.File(h5_path, "r") as h5f:
+        for split_name in splits:
+            pq_path = parquet_paths[split_name]
+            df_meta = pd.read_parquet(pq_path)
+            h5_prefix = _split_to_hdf5_prefix(split_name)
 
-        limit = 2 if smoke else len(ds)
-        for i in range(min(limit, len(ds))):
-            row = ds[i]
-            name = str(row.get("name", f"{split_name}_{i}"))
-            # LLM-SRBench stores numerical samples either inline or via h5py/parquet arrays.
-            tr = _extract_xy(row.get("train_data") or row.get("train") or row.get("samples"))
-            te_id = _extract_xy(row.get("test_data") or row.get("id_test_data") or row.get("test"))
-            te_ood = _extract_xy(row.get("ood_test_data") or row.get("ood_test"))
-            if tr is None:
-                continue
-            X_tr, y_tr = tr
-            X_id, y_id = te_id if te_id is not None else (X_tr[-max(1, len(X_tr) // 5) :], y_tr[-max(1, len(y_tr) // 5) :])
-            if te_id is None:
-                X_tr, y_tr = X_tr[: -len(X_id)], y_tr[: -len(y_id)]
-            X_ood, y_ood = te_ood if te_ood is not None else (None, None)
-            symbols = list(row.get("symbols", []))
-            problems.append(
-                {
-                    "split": split_name,
-                    "name": name,
-                    "symbols": symbols,
-                    "gt_equation": str(row.get("expression", row.get("equation", ""))),
-                    "X_tr": X_tr,
-                    "y_tr": y_tr,
-                    "X_id": X_id,
-                    "y_id": y_id,
-                    "X_ood": X_ood,
-                    "y_ood": y_ood,
-                }
-            )
+            limit = 2 if smoke else len(df_meta)
+            loaded_in_split = 0
+            for idx in range(min(limit, len(df_meta))):
+                row = df_meta.iloc[idx]
+                name = str(row.get("name", f"{split_name}_{idx}"))
+                grp_path = f"{h5_prefix}/{name}"
+                if grp_path not in h5f:
+                    print(f"[llmsrbench] WARNING: HDF5 group '{grp_path}' not found in {h5_path.name}; skipping.")
+                    continue
+
+                grp = h5f[grp_path]
+                raw_tr = grp["train_data"][...] if "train_data" in grp else (grp["train"][...] if "train" in grp else None)
+                raw_id = grp["id_test_data"][...] if "id_test_data" in grp else (grp["test"][...] if "test" in grp else None)
+                raw_ood = (
+                    grp["ood_test_data"][...]
+                    if "ood_test_data" in grp
+                    else (grp["ood_test"][...] if "ood_test" in grp else None)
+                )
+
+                tr = _extract_xy(raw_tr)
+                te_id = _extract_xy(raw_id)
+                te_ood = _extract_xy(raw_ood)
+                if tr is None or te_id is None:
+                    print(f"[llmsrbench] WARNING: Missing train/test arrays in '{grp_path}'; skipping.")
+                    continue
+
+                X_tr, y_tr = tr
+                X_id, y_id = te_id
+                X_ood, y_ood = te_ood if te_ood is not None else (None, None)
+
+                syms_val = row.get("symbols", [])
+                symbols = [str(s) for s in list(syms_val)] if syms_val is not None else []
+                gt_eq = str(row.get("expression", row.get("equation", "")))
+
+                problems.append(
+                    {
+                        "split": split_name,
+                        "name": name,
+                        "symbols": symbols,
+                        "gt_equation": gt_eq,
+                        "X_tr": X_tr,
+                        "y_tr": y_tr,
+                        "X_id": X_id,
+                        "y_id": y_id,
+                        "X_ood": X_ood,
+                        "y_ood": y_ood,
+                    }
+                )
+                loaded_in_split += 1
+
+            print(f"[llmsrbench] Loaded {loaded_in_split} problems from {split_name} ({h5_prefix})")
+
+    if not problems:
+        raise RuntimeError(
+            f"Loaded 0 problems from {REPO_ID} (splits={splits}). "
+            f"Check HDF5 layout in {h5_path}."
+        )
     return problems
 
 
 def make_synthetic_llmsr_fallback() -> list[dict]:
-    """Compact offline scientific ODE/law fallback for local smoke verification."""
+    """Compact offline scientific ODE/law fallback ONLY when --allow-synthetic-fallback is explicitly passed."""
     rng = np.random.default_rng(2025)
     out = []
 
-    # 1) Bio population growth (logistic + Allee-like term)
     P_tr = rng.uniform(0.1, 4.0, size=(300, 1))
     T_tr = rng.uniform(0.5, 2.0, size=(300, 1))
     X_tr = np.hstack([P_tr, T_tr])
@@ -153,7 +217,6 @@ def make_synthetic_llmsr_fallback() -> list[dict]:
         }
     )
 
-    # 2) Nonlinear damped oscillator acceleration
     X_tr = rng.uniform(-2.0, 2.0, size=(300, 2))
     X_id = rng.uniform(-2.0, 2.0, size=(100, 2))
     X_ood = rng.uniform(2.0, 3.5, size=(100, 2))
@@ -189,31 +252,53 @@ def eval_llmsr_problem(
     X_id, y_id = prob["X_id"], prob["y_id"]
     X_ood, y_ood = prob["X_ood"], prob["y_ood"]
 
+    # Guard against non-finite rows in training data.
+    tr_ok = np.all(np.isfinite(X_tr), axis=1) & np.isfinite(y_tr)
+    X_tr, y_tr = X_tr[tr_ok], y_tr[tr_ok]
+
     if len(X_tr) > max_train:
         rng = np.random.default_rng(seed)
         idx = rng.choice(len(X_tr), size=max_train, replace=False)
         X_tr, y_tr = X_tr[idx], y_tr[idx]
 
-    t0 = time.perf_counter()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        reg = SymbolicRegressor(
-            time_limit=time_sec,
-            num_threads=1,
-            random_state=seed,
-            **extra_params,
-        )
-        reg.fit(X_tr, y_tr)
-        fit_s = time.perf_counter() - t0
-        yp_id = reg.predict(X_id)
-        yp_ood = reg.predict(X_ood) if X_ood is not None else None
+    n_feat = X_tr.shape[1]
+    syms = prob.get("symbols", [])
+    feat_names = syms[1 : 1 + n_feat] if len(syms) >= n_feat + 1 else [f"x{i}" for i in range(n_feat)]
 
-    m_id = regression_metrics(y_id, yp_id)
-    nmse_id = float(np.mean((y_id - yp_id) ** 2) / max(float(np.var(y_id)), 1e-18))
+    t0 = time.perf_counter()
+    err = ""
+    eq_str = ""
+    ast_len = 0
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            reg = SymbolicRegressor(
+                time_limit=time_sec,
+                num_threads=1,
+                random_state=seed,
+                **extra_params,
+            )
+            reg.fit(X_tr, y_tr)
+            fit_s = time.perf_counter() - t0
+            yp_id = np.asarray(reg.predict(X_id), dtype=np.float64).ravel()
+            yp_ood = np.asarray(reg.predict(X_ood), dtype=np.float64).ravel() if X_ood is not None else None
+            eq_str = reg.best_model_.format_equation(feat_names) if hasattr(reg, "best_model_") else str(reg.equation_)
+            ast_len = int(reg.best_model_.ast_length) if hasattr(reg, "best_model_") else 0
+    except Exception as exc:
+        fit_s = time.perf_counter() - t0
+        mean_y = float(np.mean(y_tr)) if len(y_tr) else 0.0
+        yp_id = np.full_like(y_id, mean_y)
+        yp_ood = np.full_like(y_ood, mean_y) if y_ood is not None else None
+        err = f"{type(exc).__name__}: {exc}"
+
+    yp_id_clean = np.where(np.isfinite(yp_id), yp_id, float(np.nanmean(y_id)))
+    m_id = regression_metrics(y_id, yp_id_clean)
+    nmse_id = float(np.mean((y_id - yp_id_clean) ** 2) / max(float(np.var(y_id)), 1e-18))
 
     if X_ood is not None and y_ood is not None and yp_ood is not None:
-        m_ood = regression_metrics(y_ood, yp_ood)
-        nmse_ood = float(np.mean((y_ood - yp_ood) ** 2) / max(float(np.var(y_ood)), 1e-18))
+        yp_ood_clean = np.where(np.isfinite(yp_ood), yp_ood, float(np.nanmean(y_ood)))
+        m_ood = regression_metrics(y_ood, yp_ood_clean)
+        nmse_ood = float(np.mean((y_ood - yp_ood_clean) ** 2) / max(float(np.var(y_ood)), 1e-18))
         r2_ood = m_ood["r2"]
     else:
         nmse_ood = float("nan")
@@ -225,23 +310,25 @@ def eval_llmsr_problem(
         "dataset": prob["name"],
         "algorithm": f"HROCH2_{time_label}",
         "seed": seed,
-        "n_features": int(X_tr.shape[1]),
+        "n_features": int(n_feat),
         "fit_time_s": fit_s,
         "id_r2": m_id["r2"],
         "id_nmse": nmse_id,
-        "id_acc_01": int(nmse_id < 0.1),
-        "id_acc_1e4": int(nmse_id < 1e-4),
+        "id_acc_01": int(np.isfinite(nmse_id) and nmse_id < 0.1),
+        "id_acc_1e4": int(np.isfinite(nmse_id) and nmse_id < 1e-4),
         "ood_r2": r2_ood,
         "ood_nmse": nmse_ood,
         "ood_acc_01": int(np.isfinite(nmse_ood) and nmse_ood < 0.1),
-        "ast_length": int(reg.best_model_.ast_length),
+        "ast_length": ast_len,
         "gt_equation": prob["gt_equation"][:200],
-        "equation": str(reg.equation_)[:200],
+        "equation": eq_str[:200],
+        "error": err,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-dir", type=Path, default=Path("llmsrbench_cache"))
     parser.add_argument("--splits", type=str, default=",".join(LLMSR_SPLITS))
     parser.add_argument("--time-limit", type=str, default="2s")
     parser.add_argument("--max-train", type=int, default=2000)
@@ -250,17 +337,38 @@ def main() -> int:
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--prefetch-only", action="store_true", help="Download and validate dataset files, then exit")
+    parser.add_argument(
+        "--allow-synthetic-fallback",
+        action="store_true",
+        help="Explicitly allow offline 2-problem synthetic fallback for local smoke testing without HF_TOKEN",
+    )
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
+
+    splits = [s.strip() for s in args.splits.split(",") if s.strip()]
+
+    if args.prefetch_only:
+        problems = load_llmsrbench_problems(args.cache_dir, splits, smoke=False)
+        print(f"[llmsrbench] Prefetch verified: {len(problems)} problems ready in {args.cache_dir}")
+        return 0
+
+    if args.out is None:
+        parser.error("--out is required unless --prefetch-only is specified")
 
     extra = load_extra_params()
     time_sec, time_label = parse_time_limit(args.time_limit)
-    splits = [s.strip() for s in args.splits.split(",") if s.strip()]
 
-    problems = load_llmsrbench_problems(splits, smoke=args.smoke)
-    if not problems:
-        print("WARNING: nnheui/llm-srbench unavailable (check HF_TOKEN if gated); using built-in scientific fallback.")
-        problems = make_synthetic_llmsr_fallback()
+    try:
+        problems = load_llmsrbench_problems(args.cache_dir, splits, smoke=args.smoke)
+    except Exception as exc:
+        if args.allow_synthetic_fallback:
+            print(f"[llmsrbench] WARNING: {exc}")
+            print("[llmsrbench] Using explicit --allow-synthetic-fallback (2 offline synthetic problems).")
+            problems = make_synthetic_llmsr_fallback()
+        else:
+            print(f"[llmsrbench] ERROR: {exc}", file=sys.stderr)
+            return 1
 
     problems = shard_items(problems, args.shard, args.num_shards)
     print(f"[llmsrbench] Running {len(problems)} problems (shard {args.shard}/{args.num_shards}, time={time_label})")

@@ -152,13 +152,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.CACHE_ROOT }}/apo
-          key: apofront-${{ env.CACHE_VERSION }}
+          key: apofront-v2-${{ env.CACHE_VERSION }}
 
       - name: Download APOFront ground-truth Pareto archive
         if: steps.cache-apo.outputs.cache-hit != 'true'
         run: |
           mkdir -p "${CACHE_ROOT}/apo"
-          curl -fsSL -o "${CACHE_ROOT}/apo/apo_8.json" https://huggingface.co/datasets/fongks/APOFront/resolve/main/apo_8.json || true 
+          curl -fsSL --retry 3 -o "${CACHE_ROOT}/apo/APO_MoreMetricsWithCode.zip" https://huggingface.co/datasets/fongks/APOFront/resolve/main/APO_MoreMetricsWithCode.zip
 
   run:
     needs: prepare
@@ -187,7 +187,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ${{ env.CACHE_ROOT }}/apo
-          key: apofront-${{ env.CACHE_VERSION }}
+          key: apofront-v2-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
       - name: Install target regressor
         env:
           HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
@@ -203,7 +204,7 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_apo.py \
-            --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
+            --pmlb-dir "/home/runner/work/srbench_cache/pmlb/datasets" \
             --apo-cache "${CACHE_ROOT}/apo" \
             --ops-mode "${{ matrix.ops_mode }}" \
             --time-limit "${{ inputs.time_limit }}" \
@@ -245,6 +246,7 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
       - uses: actions/upload-artifact@v4
         with:
           name: report_apo_${{ needs.prepare.outputs.time_label }}
