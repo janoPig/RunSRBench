@@ -196,7 +196,7 @@ def eval_gecco_case(
                 "n_features": int(X_tr.shape[1]),
                 "fit_time_s": fit_s,
                 "ast_length": int(est.best_model_.ast_length) if hasattr(est, "best_model_") else float("nan"),
-                "equation": str(est.equation_)[:200] if hasattr(est, "equation_") else "",
+                "equation": str(est.equation_) if hasattr(est, "equation_") else "",
                 **m,
             }
         )

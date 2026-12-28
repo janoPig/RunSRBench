@@ -52,6 +52,8 @@ Stav kazdeho benchmarku je centralne udrziavany v `benchmarks/audit.py` a zdokum
   - `upstream/srbench` (`janoPig/srbench@git_workflow`, fork `cavalab/srbench`)
   - `upstream/llm-srbench` (`deep-symbolic-mathematics/llm-srbench`)
   - `upstream/pisr` (`ChenxiHeCam/Physics_Informed_Symbolic_Regression`)
+  - `upstream/odeformer` (`sdascoli/odeformer`, oficialny ODEBench 63-ODE dataset)
+  - `upstream/srsd-benchmark` (`omron-sinicx/srsd-benchmark`, oficialny NED tree-edit-distance evaluator)
 - `benchmarks/` — spustateli, `common.py`, `audit.py`, `literature_baselines.py`, `generate_report.py`
 - `scripts/` — `prepare_srbench.py`, `install_target_repo.sh`, `summarize_results.py`, `run_notebook.py`
 - `tests/` — kontraktove a integritne `pytest` testy vyhodnocovacov

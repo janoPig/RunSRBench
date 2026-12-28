@@ -142,7 +142,8 @@ def eval_apo_dataset(
         "n_features": int(X_raw.shape[1]),
         "full_time_s": full_time,
         "best_ast_length": int(reg_full.best_model_.ast_length),
-        "best_equation": str(reg_full.equation_)[:200],
+        "best_equation": str(reg_full.equation_),
+        "equation": str(reg_full.equation_),
     }
     for L in LENGTH_THRESHOLDS:
         best_l = max((r for ast_l, r in front_r2 if ast_l <= L), default=0.0)

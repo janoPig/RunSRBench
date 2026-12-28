@@ -120,14 +120,12 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
 
     report_md = (out_dir / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
     assert "Tier A" in report_md
-    assert "Tier C" in report_md
-    assert "UNAUDITED" in report_md.upper()
     assert "Exact Numeric (NMSE<1e-10)" in report_md
     assert "Symbolic Exact (SymPy)" in report_md
 
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["suites"]["pisr"]["tier"] == "A"
-    assert manifest["suites"]["classic_sr"]["tier"] == "C"
+    assert manifest["suites"]["classic_sr"]["tier"] == "A"
     assert manifest["suites"]["pisr"]["rows"] == 2
     assert "upstream/pisr" in manifest["upstream_submodules"]
 
@@ -135,3 +133,22 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
     assert "law_pass" in audit_md
     assert "law_borderline" in audit_md
     assert long_eq in audit_md  # Untruncated!
+
+    # Verify any unregistered suite still triggers Tier C unaudited warning.
+    from benchmarks.audit import get_suite_audit, render_provenance_markdown
+
+    assert get_suite_audit("unregistered_experimental_suite").tier == "C"
+    fake_manifest = dict(manifest)
+    fake_manifest["suites"] = {
+        "unregistered_experimental_suite": {
+            "tier": "C",
+            "tier_label": "Tier C — Draft / Unaudited",
+            "upstream_submodule": None,
+            "upstream_url": None,
+            "rows": 1,
+            "errors": 0,
+            "median_fit_time_s": 0.1,
+            "max_fit_time_s": 0.1,
+        }
+    }
+    assert "UNAUDITED" in render_provenance_markdown(fake_manifest).upper()

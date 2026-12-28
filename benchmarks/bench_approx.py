@@ -99,7 +99,7 @@ def eval_approx_task(
         "weighted_cost": float(reg.best_model_.complexity),
         "ast_length": int(reg.best_model_.ast_length),
         "pareto_count": len(reg.pareto_front_),
-        "equation": str(reg.equation_)[:200],
+        "equation": str(reg.equation_),
         **m,
     }
 

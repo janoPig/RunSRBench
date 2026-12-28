@@ -137,11 +137,12 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/odebench
           key: odebench-${{ env.CACHE_VERSION }}
 
-      - name: Download ODEBench 63-ODE archive
+      - name: Stage pinned ODEBench 63-ODE archive from upstream/odeformer submodule
         if: steps.cache-odebench.outputs.cache-hit != 'true'
         run: |
+          git submodule update --init --depth 1 upstream/odeformer
           mkdir -p "${CACHE_ROOT}/odebench"
-          curl -fsSL -o "${CACHE_ROOT}/odebench/strogatz_extended.json" https://raw.githubusercontent.com/sdascoli/odeformer/main/odeformer/odebench/strogatz_extended.json 
+          cp upstream/odeformer/odeformer/odebench/strogatz_extended.json "${CACHE_ROOT}/odebench/strogatz_extended.json"
 
   run:
     needs: prepare
@@ -224,6 +225,7 @@ jobs:
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
           cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
+          cp BENCHMARK_AUDIT.md "${RUNNER_TEMP}/report/BENCHMARK_AUDIT.md"
       - uses: actions/upload-artifact@v4
         with:
           name: report_odebench_${{ needs.prepare.outputs.time_label }}

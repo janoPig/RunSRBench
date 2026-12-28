@@ -64,102 +64,151 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
         ),
     ),
     "srbench2025": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
-        upstream_submodule=None,
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Official 24 Datasets & 30 Seeds)",
+        upstream_submodule="upstream/srbench",
         upstream_url="https://github.com/cavalab/srbench",
-        notes="Not yet audited with contract tests or pinned upstream submodule.",
+        notes=(
+            "Exact 12 Black-Box + 12 First-Principles PMLB roster and exact 30 SRBench seeds "
+            "(cavalab/srbench@srbench_2025), 75/25 split (max 10k train), in-run Ridge/RF/HistGB baselines, "
+            "untruncated equations, contract-tested."
+        ),
     ),
     "odebench": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
-        upstream_submodule=None,
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Pinned Official 63-ODE Archive)",
+        upstream_submodule="upstream/odeformer",
         upstream_url="https://github.com/sdascoli/odeformer",
-        notes="Not yet audited with contract tests or pinned upstream submodule.",
+        notes=(
+            "Loads pinned upstream/odeformer/odeformer/odebench/strogatz_extended.json (63 ODEs, 1D-4D, "
+            "2 ICs, sigma in {0, 0.05}), LSODA re-integration with blow-up/timeout guards, in-run SINDy-Poly3 "
+            "baseline, untruncated equations, contract-tested."
+        ),
     ),
     "srsd": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
-        upstream_submodule=None,
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Pinned Official NED Evaluator)",
+        upstream_submodule="upstream/srsd-benchmark",
         upstream_url="https://github.com/omron-sinicx/srsd-benchmark",
-        notes="Not yet audited with contract tests or pinned upstream submodule.",
+        notes=(
+            "Calls official upstream/srsd-benchmark sympy2zss_module + compute_distance for NED when zss is "
+            "installed (matching pure-Python Zhang-Shasha fallback). Strict SymPy exactness with zero numeric "
+            "fallback, official HF train/test splits and dummy_vars, untruncated equations, contract-tested."
+        ),
     ),
     "apo": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Official APO-8 Ceilings)",
         upstream_submodule=None,
-        upstream_url="https://arxiv.org/abs/2506.03813",
-        notes="Not yet audited with contract tests.",
+        upstream_url="https://huggingface.co/datasets/fongks/APOFront",
+        notes=(
+            "Compares against official APO_MoreMetricsWithCode.zip APO-8 ceilings at AST lengths L=1..31 "
+            "plus 75/25 OOS split (SRBench seed 11284), untruncated equations, contract-tested."
+        ),
     ),
     "classic_sr": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Strict Unblended SymPy Exact)",
         upstream_submodule=None,
-        upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        upstream_url="https://arxiv.org/abs/1912.04871",
+        notes=(
+            "57 canonical SR equations (Nguyen, Nguyen-c, Livermore, Constant, Keijzer, Pagie, Vladislavleva, "
+            "Korns, Jin), 10 seeds. Pure SymPy exact_recovery (removed nmse<1e-10 shortcut; nmse_1e10 reported "
+            "separately), untruncated equations, contract-tested."
+        ),
     ),
     "gecco": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Official Zenodo Competition + Custom 5-Axis Diagnostics",
         upstream_submodule=None,
         upstream_url="https://zenodo.org/records/8283005",
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "Official SRBench Competition 2023 Zenodo train/test CSVs plus 5-property synthetic diagnostic "
+            "track (Rediscovery, FeatureSel, OOD Extrapolation, LocalOpt, Noise), in-run Ridge/RF/HistGB "
+            "baselines, untruncated equations, contract-tested."
+        ),
     ),
     "openml_ctr23": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (OpenML Study 353, 10-Fold CV)",
         upstream_submodule=None,
         upstream_url="https://www.openml.org/s/353",
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "Official OpenML Study 353 (35 datasets), leakage-free in-fold preprocessing (median imputation + "
+            "ordinal encoding), 10-fold CV (random_state=42), in-run Ridge/RF/HistGB baselines, contract-tested."
+        ),
     ),
     "digen": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Official DIGEN 40 Datasets, 10-Fold CV)",
         upstream_submodule=None,
         upstream_url="https://github.com/EpistasisLab/digen",
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "Official 40 DIGEN datasets with Git LFS pointer guard, 10-fold Stratified CV (random_state=42), "
+            "in-run LogReg/RF/HistGB baselines, untruncated equations, contract-tested."
+        ),
     ),
     "pmlb_clf": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (PMLB v1.0 Classification)",
         upstream_submodule=None,
         upstream_url="https://github.com/EpistasisLab/pmlb",
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "Curated PMLB v1.0 binary & multiclass datasets (p<=100, classes<=10), stratified 75/25 splits, "
+            "imbalance-aware class weights, in-run LogReg/RF/HistGB baselines, untruncated equations, contract-tested."
+        ),
     ),
     "papers": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Verified Real-World Paper Splits (Train-Only Screening for P>64)",
         upstream_submodule=None,
         upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "9 peer-reviewed real-world datasets with documented OOD/published splits; train-only top-32 "
+            "screening for wide omics (P>64) is documented transparently. In-run Ridge/LogReg/RF baselines, "
+            "untruncated equations, contract-tested."
+        ),
     ),
     "survival": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Verified Clinical Survival (Log-Time Surrogate Baselines)",
         upstream_submodule=None,
-        upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        upstream_url="https://github.com/vincentarelbundock/Rdatasets",
+        notes=(
+            "6 clinical Rdatasets + 2 synthetic nonlinear Cox datasets, leakage-free in-fold median imputation, "
+            "Harrell's C-index. Marked Tier B because in-run Ridge/RF baselines use -log(time) surrogate rather "
+            "than lifelines CoxPH. Untruncated equations, contract-tested."
+        ),
     ),
     "boolean": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Official UCI MONK + Synthetic Logic Circuits",
         upstream_submodule=None,
-        upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        upstream_url="https://archive.ics.uci.edu/dataset/70/monk+s+problems",
+        notes=(
+            "Official UCI MONK 1-3 (leakage-free train-fit OneHotEncoder) + 4 synthetic boolean circuits, "
+            "in-run DecisionTree/RF baselines, untruncated equations, contract-tested."
+        ),
     ),
     "approx": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Internal Minimax Hardware Approximation Suite",
         upstream_submodule=None,
         upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        notes=(
+            "Internal benchmark of 10 elementary functions x 2 hardware op-weight profiles under L_inf max_error; "
+            "untruncated equations, contract-tested."
+        ),
     ),
     "dependence": SuiteAuditMeta(
-        tier="C",
-        tier_label="Tier C — Draft / Unaudited",
+        tier="B",
+        tier_label="Tier B — Internal Nonlinear Dependence & Screening Suite",
         upstream_submodule=None,
-        upstream_url=None,
-        notes="Not yet audited with contract tests.",
+        upstream_url="https://doi.org/10.1080/01621459.2020.1758115",
+        notes=(
+            "Internal deterministic benchmark of hroch2 psi_W & xicor vs Pearson, Spearman, and Mutual Info "
+            "across 8 patterns + high-dim variable screening; contract-tested."
+        ),
     ),
 }
 

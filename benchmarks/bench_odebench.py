@@ -47,11 +47,16 @@ ODEBENCH_JSON_URL = (
     "https://raw.githubusercontent.com/sdascoli/odeformer/main/"
     "odeformer/odebench/strogatz_extended.json"
 )
+UPSTREAM_ODEBENCH_JSON = ROOT / "upstream" / "odeformer" / "odeformer" / "odebench" / "strogatz_extended.json"
 
 
-def load_odebench_systems(cache_dir: Path) -> list[dict]:
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    path = safe_download(ODEBENCH_JSON_URL, cache_dir / "strogatz_extended.json")
+def load_odebench_systems(cache_dir: Path | None = None) -> list[dict]:
+    """Load official 63-ODE ODEBench dataset, preferring the pinned upstream/odeformer submodule."""
+    if UPSTREAM_ODEBENCH_JSON.is_file():
+        return json.loads(UPSTREAM_ODEBENCH_JSON.read_text(encoding="utf-8"))
+    cdir = cache_dir if cache_dir is not None else Path("odebench_cache")
+    cdir.mkdir(parents=True, exist_ok=True)
+    path = safe_download(ODEBENCH_JSON_URL, cdir / "strogatz_extended.json")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -217,7 +222,7 @@ def eval_ode_task(
             "r2_gt_099": int(np.isfinite(r2_traj) and r2_traj > 0.99),
             "integration_ok": int(int_ok),
             "ast_length": total_ast,
-            "equation": " | ".join(eqs)[:240],
+            "equation": " | ".join(eqs),
             "error": err,
         }
     ]

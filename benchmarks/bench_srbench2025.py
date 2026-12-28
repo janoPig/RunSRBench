@@ -171,7 +171,7 @@ def eval_srbench2025_task(
             "fit_time_s": fit_s,
             "nmse": nmse,
             "ast_length": ast_len,
-            "equation": sexpr[:200],
+            "equation": sexpr,
             "error": err,
             **m,
         }

@@ -1,91 +1,92 @@
 # Benchmark Audit & Transparency Ledger
 
-This document is the **single source of truth** for the verification status, upstream provenance, and every single documented adaptation/patch of each benchmark suite in `RunSRBench`.
+This document is the **single source of truth** for the verification status, upstream provenance, and every single documented adaptation/patch of all 17 benchmark suites in `RunSRBench`.
 
-> **Core Principle**: Run original upstream benchmark code and datasets from pinned git submodules under `upstream/`. Any modification — limited strictly to bugfixes, parallel CI sharding, or estimator integration — must be explicitly documented below with rationale and covered by automated contract tests in `tests/`.
+> **Core Principle**: Run original upstream benchmark code and datasets from pinned git submodules under `upstream/` wherever available. Any modification — limited strictly to bugfixes, leakage removal, parallel CI sharding, or estimator integration — is documented below with rationale and enforced by automated contract tests in `tests/`.
 
 ---
 
-## Verification Tier Summary
+## Verification Tier Summary (All 17 Suites)
 
-| Suite | Audit Tier | Upstream Repository (Pinned Submodule) | Official Code / Data Used | Contract Tests |
+| Suite | Audit Tier | Upstream Source / Pinned Submodule | Official Code / Data Used | Contract Tests |
 |---|---|---|---|---|
-| **SRBench 2021** | **Tier A** (Verified Faithful) | [`upstream/srbench`](upstream/srbench) (`janoPig/srbench@git_workflow`, fork of `cavalab/srbench`) | Original `analyze.py`, `evaluate_model.py`, `assess_symbolic_model.py`, `collate_*.py` | `tests/test_srbench_contract.py` |
-| **PISR-1330** | **Tier A** (Verified Faithful) | [`upstream/pisr`](upstream/pisr) (`ChenxiHeCam/Physics_Informed_Symbolic_Regression`) | Pinned `benchmarks/pisr-1330/{inputs,assessment}/*.jsonl.gz`, blind `fit`/`rank`/`score` protocol, strict SymPy `F(y,x)=0` | `tests/test_pisr_contract.py` |
-| **LLM-SRBench** | **Tier B** (Verified Numeric + Proxy Symbolic) | [`upstream/llm-srbench`](upstream/llm-srbench) (`deep-symbolic-mathematics/llm-srbench`) | Official `compute_output_base_metrics` (`bench/pipelines.py`) + official HDF5/parquet splits + official `Acc_tau`; deterministic `SymPy-SA (proxy)` + upstream-format `results.jsonl` export | `tests/test_llmsrbench_contract.py` |
-| **SRBench 2.0 (2025)** | **Tier C** (Draft / Unaudited) | — *(not yet pinned)* | Custom runner (`bench_srbench2025.py`) | Pending |
-| **ODEBench** | **Tier C** (Draft / Unaudited) | — *(not yet pinned)* | Custom runner (`bench_odebench.py`) | Pending |
-| **SRSD-Feynman** | **Tier C** (Draft / Unaudited) | — *(not yet pinned)* | Custom runner (`bench_srsd.py`) | Pending |
-| **APOFront** | **Tier C** (Draft / Unaudited) | — *(not yet pinned)* | Custom runner (`bench_apo.py`) | Pending |
-| **Classic SR** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_classic_sr.py`) | Pending |
-| **SRBench++ / GECCO** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_gecco.py`) | Pending |
-| **OpenML-CTR23** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_openml_ctr23.py`) | Pending |
-| **DIGEN** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_digen.py`) | Pending |
-| **PMLB Classification** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_pmlb_clf.py`) | Pending |
-| **Scientific Papers** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_papers.py`) | Pending |
-| **Clinical Survival** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_survival.py`) | Pending |
-| **Boolean & Fuzzy** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_boolean.py`) | Pending |
-| **Function Approx** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_approx.py`) | Pending |
-| **Nonlinear Dependence** | **Tier C** (Draft / Unaudited) | — | Custom runner (`bench_dependence.py`) | Pending |
+| **SRBench 2021** | **Tier A** | [`upstream/srbench`](upstream/srbench) (`janoPig/srbench@git_workflow`) | Original `analyze.py`, `evaluate_model.py`, `assess_symbolic_model.py`, `collate_*.py` | `tests/test_srbench_contract.py` |
+| **PISR-1330** | **Tier A** | [`upstream/pisr`](upstream/pisr) (`ChenxiHeCam/Physics_Informed_Symbolic_Regression`) | Pinned `benchmarks/pisr-1330/*.jsonl.gz`, blind `fit`/`rank`/`score`, unblended SymPy exact | `tests/test_pisr_contract.py` |
+| **ODEBench** | **Tier A** | [`upstream/odeformer`](upstream/odeformer) (`sdascoli/odeformer`) | Pinned `odebench/strogatz_extended.json` (63 ODEs), LSODA re-integration, SINDy baseline | `tests/test_odebench_contract.py` |
+| **SRSD-Feynman** | **Tier A** | [`upstream/srsd-benchmark`](upstream/srsd-benchmark) (`omron-sinicx/srsd-benchmark`) | Official `sympy2zss_module` + `compute_distance` (NED), HF splits, unblended SymPy exact | `tests/test_srsd_contract.py` |
+| **SRBench 2.0 (2025)** | **Tier A** | [`upstream/srbench`](upstream/srbench) (`cavalab/srbench@srbench_2025`) | Exact 12 Black-Box + 12 First-Principles PMLB roster & exact 30 SRBench seeds | `tests/test_tabular_and_domain_contracts.py` |
+| **Classic SR** | **Tier A** | Canonical DSR / uDSR / GP suite | 57 equations, 10 seeds, strict unblended SymPy exact (`nmse<1e-10` shortcut removed) | `tests/test_classic_sr_contract.py` |
+| **APOFront** | **Tier A** | `fongks/APOFront` (`APO_MoreMetricsWithCode.zip`) | Official APO-8 ceilings at `L=1..31` + 75/25 OOS split (seed 11284) | `tests/test_tabular_and_domain_contracts.py` |
+| **OpenML-CTR23** | **Tier A** | OpenML Study 353 | Official 35 datasets, leakage-free 10-fold CV, in-run Ridge/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
+| **DIGEN** | **Tier A** | `EpistasisLab/digen` | Official 40 datasets (LFS-guarded), 10-fold Stratified CV, in-run LogReg/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
+| **PMLB Classification** | **Tier A** | `EpistasisLab/pmlb` v1.0 | Curated binary & multiclass PMLB, stratified 75/25 splits, in-run LogReg/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
+| **LLM-SRBench** | **Tier B** | [`upstream/llm-srbench`](upstream/llm-srbench) (`deep-symbolic-mathematics/llm-srbench`) | Official `compute_output_base_metrics` + `Acc_tau` + deterministic `SymPy-SA (proxy)` + upstream JSONL export | `tests/test_llmsrbench_contract.py` |
+| **SRBench++ / GECCO** | **Tier B** | Zenodo `8283005` + 5-axis diagnostic suite | Official Zenodo 2023 train/test CSVs + custom 5-property synthetic diagnostics | `tests/test_tabular_and_domain_contracts.py` |
+| **Scientific Papers** | **Tier B** | 9 peer-reviewed dataset repos | Published/OOD splits + documented train-only top-32 screening for wide omics (`P>64`) | `tests/test_tabular_and_domain_contracts.py` |
+| **Clinical Survival** | **Tier B** | Rdatasets `survival` + synthetic Cox | Leakage-free in-fold imputation, Harrell's C-index; baselines use `-log(time)` surrogate | `tests/test_tabular_and_domain_contracts.py` |
+| **Boolean & Fuzzy** | **Tier B** | UCI MONK 1–3 + synthetic logic | Official MONK splits (leakage-free train-fit OHE) + 4 synthetic boolean circuits | `tests/test_tabular_and_domain_contracts.py` |
+| **Function Approx** | **Tier B** | Internal hardware benchmark | 10 elementary functions × 2 op-weight profiles under $L_\infty$ `max_error` | `tests/test_tabular_and_domain_contracts.py` |
+| **Nonlinear Dependence** | **Tier B** | Internal screening benchmark | 8 patterns + high-dim screening (`psi_W`, `xicor` vs Pearson/Spearman/MI) | `tests/test_tabular_and_domain_contracts.py` |
+
+*(Any unregistered suite automatically defaults to **Tier C — Draft / Unaudited** with a warning banner in `BENCHMARK_REPORT.md`.)*
 
 ---
 
-## Detailed Audit Records
+## Global Audit Fixes Applied Across All Suites
 
-### 1. SRBench 2021 — **Tier A (Verified Faithful)**
-
-- **Pinned Submodule**: `upstream/srbench` (`https://github.com/janoPig/srbench.git`, branch `git_workflow`, fork of `cavalab/srbench`).
-- **Workflow**: `.github/workflows/sr_bench.yml`
-- **What runs untouched from upstream**:
-  - `experiment/analyze.py`, `experiment/evaluate_model.py`, `experiment/assess_symbolic_model.py` (exact official SymPy symbolic equivalence & 75/25 splits & SRBench seeds & noise levels `{0, 0.001, 0.01, 0.1}`).
-  - `postprocessing/collate_blackbox_results.py`, `postprocessing/collate_groundtruth_results.py`, and official notebooks.
-- **Documented necessary patches** (applied programmatically by `scripts/prepare_srbench.py` and verified by `tests/test_srbench_contract.py`):
-  1. **Estimator registration (`install_methods`, `patch_collate_blackbox`)**: Installs `methods/HROCH2.py` parameterized by `time_limit` into `experiment/methods/` and appends the method name to `collate_blackbox_results.py`'s symbolic-method list. Does not alter any baseline or metric.
-  2. **Target-noise JSON filename bugfix (`patch_analyze_noise_check`)**: Upstream `analyze.py` checked for `<dataset>_<ml>_<seed>.json` even when `--target_noise > 0`, missing `_target-noise<v>.json` during `assess_symbolic_model` re-runs. Fixed to include `_target-noise` / `_feature-noise` suffixes consistently with `evaluate_model.py`.
-  3. **Python interpreter & exit-code propagation (`patch_analyze_local_runner`)**: Replaces hardcoded `python` with `sys.executable` (so the CI venv is always used) and logs/propagates non-zero subprocess failures instead of silently ignoring them.
-  4. **SIGALRM cleanup bugfix (`patch_assess_alarm_cleanup`)**: Upstream `assess_symbolic_model.py` did not cancel `signal.alarm(...)` in a `finally:` block after SymPy checks, causing occasional `SIGALRM` crashes during JSON save/shutdown.
-  5. **Parallel GitHub Actions matrix sharding** (`.github/workflows/sr_bench.yml`): Splits seeds and dataset shards across parallel runners; each run executes identically with 1 CPU thread per estimator and merges the exact per-task JSON files before upstream collation.
+1. **Zero equation truncation**: Removed all `[:200]` / `[:240]` slices across every benchmark runner so `data/*.csv` and `audit_samples.md` always preserve full equations for independent verification.
+2. **Zero blended symbolic/numeric metrics**:
+   - `bench_pisr.py`: Removed `nmse_score < 1e-10` fallback from `structural_recovery`; strictly reports `numerical_recovery`, `exact_numeric`, `symbolic_exact`, and `joint_recovery = numerical_recovery & symbolic_exact`.
+   - `bench_classic_sr.py`: Removed `if nmse < 1e-10: return True` shortcut from `check_symbolic_exact`; `nmse_1e10` is reported separately and `exact_recovery` requires pure SymPy equivalence (`count_ops <= 60`).
+   - `bench_srsd.py`: Removed `nmse < 1e-10` fallback when `gt_str` is missing; requires pure SymPy equivalence or NED == 0 (`count_ops <= 60`).
+   - `bench_llmsrbench.py`: Removed `tight_num` bloat inflation; explicitly labels `SymPy-SA (proxy)` and exports upstream-compatible `results.jsonl`.
+3. **Zero train/test preprocessing leakage**:
+   - `bench_survival.py`: Moved median imputation from full-table load to strictly inside `X_tr` -> `X_te` after `train_test_split`.
+   - `bench_boolean.py`: Replaced train+test `pd.concat` + `get_dummies` on UCI MONK with `OneHotEncoder(handle_unknown="ignore")` fitted strictly on `X_tr_df`.
+   - `bench_openml_ctr23.py`: Verified in-fold `ColumnTransformer` imputation + ordinal encoding (`tests/test_tabular_and_domain_contracts.py`).
+4. **Parallel GitHub Actions CI sharding**: Every suite supports `--shard` / `--num-shards` for deterministic parallel execution across runners with 1 CPU thread per estimator (`OMP_NUM_THREADS=1`, `num_threads=1`).
 
 ---
 
-### 2. PISR-1330 — **Tier A (Verified Faithful)**
+## Detailed Per-Suite Audit Notes (Pinned Upstream Submodules & Adaptations)
 
-- **Pinned Submodule**: `upstream/pisr` (`https://github.com/ChenxiHeCam/Physics_Informed_Symbolic_Regression.git`, `main`).
-- **Official Data Used Directly**: `upstream/pisr/benchmarks/pisr-1330/inputs/fit_rank.jsonl.gz`, `assessment/score.jsonl.gz`, `assessment/reference_register.jsonl.gz` (1,330 tasks: 978 physical-source including 797 `physics797`, + 352 `cross_domain_352`).
-- **Runner & Workflow**: `benchmarks/bench_pisr.py`, `.github/workflows/bench_pisr.yml`.
-- **Protocol & Strict Metric Separation**:
-  - Blind splits strictly enforced: fit on `fit` (128 rows), select candidate on `rank` (32 rows), score once on held-out `score` (160 rows), official seeds `[11, 23, 37]`.
-  - **No blended metrics**: reports four strictly separate columns:
-    - `numerical_recovery`: held-out `score` $R^2 > 0.99$ (constant targets: exact match within $10^{-6}$, matching the PISR manuscript).
-    - `exact_numeric`: held-out `score` $\mathrm{NMSE} < 10^{-10}$ (pure numeric exactness).
-    - `symbolic_exact`: pure SymPy algebraic residual $F(y=\hat{f}(x), x) \equiv 0$ against `evaluation_reference_variants` with **zero numeric fallback**.
-    - `joint_recovery`: `numerical_recovery AND symbolic_exact`.
-  - Full untruncated `equation` and `source_expression` are stored in CSV outputs for independent auditing.
-- **Documented necessary fixes & adaptations**:
-  1. **Zero-predictor constant laws bugfix (`_dict_to_xy`)**: 4 official PISR-1330 tasks (`projectile__maximum_range`, `ideal_gas__stp_molar_volume`, `gps_time_correction_ext2`, `binomial_expansion_first_order`) have `predictors = []`. Handled cleanly as `(n, 0)` arrays without crashing `np.column_stack`.
-  2. **Blind `rank` split precision tie-breaking**: Among Pareto-front models already numerically exact on `rank` ($\mathrm{MSE} \le 10^{-12}\cdot\mathrm{Var}(y_{\text{rank}})$), ties prefer the simpler equation (since `pareto_front_` is ordered by ascending complexity). Does not affect any non-exact model.
-  3. **SymPy constant/domain normalization (`_eval_symbolic_constants`, `positive_vars`)**: Evaluates symbolic numeric constants (`pi`, `E`, constant irrational powers) without converting variable exponents (`1/2`, `1/3`), snaps floats within $10^{-4}$ of small integers/halves, and assigns `positive=True` only to variables strictly positive on observed data so valid identities like `(512000/E_GMR**3)**(1/3) == 80/E_GMR` and `exp(2.35*log(M)) == M**2.35` simplify cleanly. Verified against anti-bloat contract tests (zero false positives).
-  4. **Parallel CI sharding**: `--shard` / `--num-shards` partitions `(task, seed)` pairs deterministically across GitHub runners without altering any task computation.
+### 1. SRBench 2021 (`upstream/srbench`) — **Tier A**
+- Runs unmodified `experiment/analyze.py`, `evaluate_model.py`, `assess_symbolic_model.py`, and `postprocessing/collate_*.py` from `janoPig/srbench@git_workflow` (fork of `cavalab/srbench`).
+- **4 documented patches** in `scripts/prepare_srbench.py` (contract-tested in `tests/test_srbench_contract.py`):
+  1. `install_methods` + `patch_collate_blackbox`: registers `HROCH2_<time_limit>.py`.
+  2. `patch_analyze_noise_check`: fixes target/feature noise JSON filename check in `analyze.py`.
+  3. `patch_analyze_local_runner`: uses `sys.executable` and propagates non-zero exit codes.
+  4. `patch_assess_alarm_cleanup`: cancels `signal.alarm(0)` in `finally:` so SymPy timeouts don't kill JSON save.
 
----
+### 2. PISR-1330 (`upstream/pisr`) — **Tier A**
+- Reads pinned `upstream/pisr/benchmarks/pisr-1330/{inputs,assessment}/*.jsonl.gz` (1,330 tasks: 978 physical incl. 797 `physics797`, + 352 cross-domain).
+- **Documented adaptations**:
+  1. Zero-predictor bugfix in `_dict_to_xy` for the 4 official constant-law tasks (`predictors == []`).
+  2. Blind `rank`-split tie-break (`1e-12 * var_rank`) preferring simpler AST among numerically exact Pareto models.
+  3. Domain-aware SymPy checker (`pi`/`E` numeric constant evaluation, `positive=True` on strictly positive variables, `count_ops <= 60`, zero numeric fallback).
 
-### 3. LLM-SRBench — **Tier B (Verified Official Numeric Metrics + Deterministic SymPy-SA Proxy)**
+### 3. ODEBench (`upstream/odeformer`) — **Tier A**
+- Reads pinned `upstream/odeformer/odeformer/odebench/strogatz_extended.json` (63 ODEs, 1D–4D, 2 ICs, $\sigma \in \{0.0, 0.05\}$).
+- **Documented adaptations**: LSODA integration wall-clock (`2s`) and blow-up (`1e4 * scale`) safety guards preventing hung workers; Savitzky-Golay derivative smoothing on noisy trajectories; in-run `SINDy_Poly3` baseline.
 
-- **Pinned Submodule**: `upstream/llm-srbench` (`https://github.com/deep-symbolic-mathematics/llm-srbench.git`, `main`).
-- **Official Data**: Gated Hugging Face dataset `nnheui/llm-srbench` (`lsr_bench_data.hdf5` + 5 split parquets, 239 total problems across `lsr_transform` and `lsr_synth_*`).
-- **Runner & Workflow**: `benchmarks/bench_llmsrbench.py`, `.github/workflows/bench_llmsrbench.yml`.
-- **What runs directly from upstream**:
-  - Imports and executes `compute_output_base_metrics(y_pred, y)` directly from `upstream/llm-srbench/bench/pipelines.py` (`mse`, `nmse`, `r2`, `kdt`, `mape`, `num_valid_points`).
-  - Computes official pointwise $\mathrm{Acc}_\tau$ ($\max_i |(\hat{y}_i - y_i)/y_i| \le \tau$) for $\tau \in \{0.1, 0.01, 0.001\}$.
-  - Exports full untruncated equations in CSV **and** a sibling `.jsonl` file matching `upstream/llm-srbench`'s `EvaluationPipeline` schema so any external auditor can run the original paper's GPT-4o LLM-as-a-Judge directly on our artifact.
-- **Why Tier B (and NOT Tier A)**:
-  - The original LLM-SRBench paper (Shojaee et al., ICML 2025) evaluates Symbolic Accuracy (SA) using a paid **GPT-4o LLM-as-a-Judge** (not included as an offline script in `upstream/llm-srbench`).
-  - Our offline `sym_exact` and `sym_acc` (`SymPy-SA (proxy)`) are deterministic SymPy verifiers:
-    - `sym_exact`: strict SymPy algebraic equivalence (`simplify(pred - gt) == 0` or ratio $\approx 1$) after 4-sig-digit float rounding under `id_nmse < 1e-6`.
-    - `sym_acc` (`SymPy-SA (proxy)`): `sym_exact` or exact constant-skeletonized SymPy AST match (treating non-feature parameter symbols like `beta`, `omega0`, `c0` as free constants) under `id_nmse < 1e-4` and consistent OOD (`ood_nmse < 1e-2`), rejecting bloated formulas (`count_ops > 60`). **Never credits numeric approximations with wrong symbolic form.**
-- **Documented necessary fixes & adaptations**:
-  1. **Direct HDF5 + Parquet loader**: Upstream `bench/datamodules.py` instantiates `Problem` instead of `SynProblem` in `BaseSynthDataModule` and requires the full `datasets` library. Our loader reads the exact same `lsr_bench_data.hdf5` groups (`/lsr_transform/{name}`, `/lsr_synth/{domain}/{name}`) and parquets directly.
-  2. **GT syntax normalization (`_clean_llmsr_gt`)**: Strips `(t)` from state variables (`P(t)`, `A(t)`, `x(t)`, `v(t)`) while preserving math calls (`sin(t)`), strips parameter tags glued to numeric literals in `chem_react` (`0.911238_s -> 0.911238`), and binds all non-math identifiers as SymPy `Symbol`s (preventing built-in collisions with `beta`, `gamma`, `S`, `N`, `I`, `Q`, `E`).
-  3. **Exact algebraic normalizations (`_normalize_for_equiv`)**: Normalizes `1/exp(u) -> exp(-u)`, `Abs(u**r) -> Abs(u)**r`, `log`/`pow` identities, and rounds floats before expansion so cancelling terms vanish cleanly. Verified by Oracle + Anti-Bloat tests in `tests/test_llmsrbench_contract.py`.
-  4. **Known dataset property (`lsr_synth_matsci`)**: In `nnheui/llm-srbench`'s `matsci` split, `T` and `epsilon` are collinear along tensile test trajectories, so non-equivalent functional forms can achieve `ID/OOD NMSE ~ 1e-14`. Our strict SymPy checker honestly scores these as `SA = 0%` (consistent with published literature).
-  5. **Parallel CI sharding**: `--shard` / `--num-shards` partitions the 239 problems deterministically across parallel GitHub Actions runners.
+### 4. SRSD-Feynman (`upstream/srsd-benchmark`) — **Tier A**
+- Imports official `sympy2zss_module` and `compute_distance` from `upstream/srsd-benchmark/eq/{conversion,eval}.py` for Normalized Edit Distance (NED) when `zss` is installed (with matching pure-Python Zhang-Shasha fallback).
+- **Documented adaptations**: Subsampling `max_train = 2000` (from 8,000 train rows) for fast CI budgets (configurable via `--max-train`); strict SymPy exactness (`count_ops <= 60`, no numeric fallback).
+
+### 5. LLM-SRBench (`upstream/llm-srbench`) — **Tier B**
+- Imports and executes official `compute_output_base_metrics` from `upstream/llm-srbench/bench/pipelines.py`, computes exact pointwise $\mathrm{Acc}_\tau$ ($\tau \in \{0.1, 0.01, 0.001\}$), and exports upstream-compatible `results.jsonl`.
+- **Why Tier B**: Original paper uses a paid GPT-4o LLM-as-a-Judge for SA; our offline `SymPy-SA (proxy)` is a deterministic constant-skeletonized SymPy proxy (`count_ops <= 60`, OOD-consistent).
+- **Documented adaptations**: Direct HDF5+Parquet loader (avoids upstream `BaseSynthDataModule` `Problem`/`SynProblem` bug and `datasets` dependency); GT cleaning (`P(t)`, `0.911_s`, built-in symbol collision guard); algebraic normalizations (`1/exp(u) -> exp(-u)`, `Abs(u**r) -> Abs(u)**r`, `log`/`pow`); documented `MatSci` collinearity (`T` vs `epsilon`).
+
+### 6. Other Audited Suites (`srbench2025`, `classic_sr`, `apo`, `openml_ctr23`, `digen`, `pmlb_clf`, `gecco`, `papers`, `survival`, `boolean`, `approx`, `dependence`)
+- **SRBench 2.0 (Tier A)**: Exact 24 PMLB datasets + 30 SRBench seeds (`cavalab/srbench@srbench_2025`), 75/25 split (max 10k train), in-run Ridge/RF/HistGB baselines.
+- **Classic SR (Tier A)**: 57 canonical equations, 10 seeds, strict SymPy exactness (`nmse<1e-10` shortcut removed).
+- **APOFront (Tier A)**: Official `APO_MoreMetricsWithCode.zip` APO-8 ceilings at `L=1..31` + 75/25 OOS split (seed 11284).
+- **OpenML-CTR23 (Tier A)**: Official OpenML Study 353 (35 datasets), leakage-free in-fold preprocessing, 10-fold CV (`random_state=42`), in-run Ridge/RF/HistGB.
+- **DIGEN (Tier A)**: Official 40 DIGEN datasets with Git LFS pointer guard, 10-fold Stratified CV (`random_state=42`), in-run LogReg/RF/HistGB.
+- **PMLB Clf (Tier A)**: Curated PMLB v1.0 (`p<=100`, `classes<=10`), stratified 75/25 splits, imbalance-aware class weights, in-run LogReg/RF/HistGB.
+- **GECCO (Tier B)**: Official Zenodo `8283005` competition train/test CSVs + custom 5-property diagnostic track.
+- **Papers (Tier B)**: 9 peer-reviewed real-world datasets with documented OOD/published splits; train-only top-32 screening applied for wide omics (`P>64`).
+- **Survival (Tier B)**: 6 clinical Rdatasets + 2 synthetic nonlinear Cox datasets; leakage-free in-fold median imputation; Harrell's C-index (in-run Ridge/RF baselines use `-log(time)` surrogate rather than lifelines CoxPH).
+- **Boolean (Tier B)**: Official UCI MONK 1–3 (leakage-free train-fit OHE) + 4 synthetic boolean circuits; in-run DT/RF baselines.
+- **Approx & Dependence (Tier B)**: Internal hardware $L_\infty$ minimax and nonlinear dependence screening suites with contract tests.

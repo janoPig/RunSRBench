@@ -219,7 +219,7 @@ def eval_ctr23_fold(
             "fit_time_s": fit_s,
             "nrmse": nrmse,
             "ast_length": ast_len,
-            "equation": sexpr[:200],
+            "equation": sexpr,
             "error": err,
             **m,
         }

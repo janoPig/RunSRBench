@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import RidgeCV
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
@@ -90,7 +91,7 @@ def load_clinical_survival(spec: dict, cache_dir: Path) -> tuple[np.ndarray, np.
     event_arr = (ev_raw == float(spec["event_positive"])).astype(np.float64)
 
     feat_df = df.drop(columns=[t_col, e_col]).copy()
-    # One-hot encode low-cardinality categorical columns and impute medians cleanly.
+    # One-hot encode low-cardinality categorical columns; keep NaNs for leakage-free in-fold median imputation.
     for col in list(feat_df.columns):
         if not pd.api.types.is_numeric_dtype(feat_df[col]):
             if feat_df[col].nunique(dropna=True) <= 8:
@@ -99,11 +100,10 @@ def load_clinical_survival(spec: dict, cache_dir: Path) -> tuple[np.ndarray, np.
             else:
                 feat_df = feat_df.drop(columns=[col])
         else:
-            med = float(feat_df[col].median()) if feat_df[col].notna().any() else 0.0
-            feat_df[col] = feat_df[col].fillna(med).astype(float)
+            feat_df[col] = pd.to_numeric(feat_df[col], errors="coerce").astype(float)
 
     X = feat_df.to_numpy(dtype=np.float64)
-    valid = np.isfinite(time_arr) & (time_arr > 0.0) & np.isfinite(event_arr) & np.all(np.isfinite(X), axis=1)
+    valid = np.isfinite(time_arr) & (time_arr > 0.0) & np.isfinite(event_arr) & ~np.any(np.isinf(X), axis=1)
     return X[valid], time_arr[valid], event_arr[valid], list(feat_df.columns)
 
 
@@ -146,6 +146,11 @@ def eval_survival_task(
     X_tr, X_te, t_tr, t_te, e_tr, e_te = train_test_split(
         X, t_arr, e_arr, test_size=0.25, random_state=seed, stratify=e_arr
     )
+    # Leakage-free median imputation fitted strictly on training split.
+    if np.isnan(X_tr).any() or np.isnan(X_te).any():
+        imp = SimpleImputer(strategy="median")
+        X_tr = imp.fit_transform(X_tr)
+        X_te = imp.transform(X_te)
     if len(X_tr) > 3000:
         rng = np.random.default_rng(seed)
         idx = rng.choice(len(X_tr), size=3000, replace=False)
@@ -179,7 +184,7 @@ def eval_survival_task(
             "c_index": c_hroch,
             "ast_length": int(surv.best_model_.ast_length),
             "fit_time_s": fit_s,
-            "equation": surv.best_model_.format_equation(feat_names)[:200],
+            "equation": surv.best_model_.format_equation(feat_names),
         }
     )
 

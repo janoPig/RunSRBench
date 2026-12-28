@@ -49,6 +49,20 @@ SRSD_REPOS = [
     ("hard", True, "yoshitomo-matsubara/srsd-feynman_hard_dummy"),
 ]
 
+# Try importing official upstream SRSD NED helpers from pinned upstream/srsd-benchmark submodule.
+UPSTREAM_SRSD_DIR = ROOT / "upstream" / "srsd-benchmark"
+_UPSTREAM_SRSD_SYMPY2ZSS = None
+_UPSTREAM_SRSD_COMPUTE_DIST = None
+if (UPSTREAM_SRSD_DIR / "eq" / "eval.py").is_file():
+    if str(UPSTREAM_SRSD_DIR) not in sys.path:
+        sys.path.insert(0, str(UPSTREAM_SRSD_DIR))
+    try:
+        from eq.conversion import sympy2zss_module as _UPSTREAM_SRSD_SYMPY2ZSS  # type: ignore
+        from eq.eval import compute_distance as _UPSTREAM_SRSD_COMPUTE_DIST  # type: ignore
+    except Exception:
+        _UPSTREAM_SRSD_SYMPY2ZSS = None
+        _UPSTREAM_SRSD_COMPUTE_DIST = None
+
 
 # ---------------------------------------------------------------------------
 # SymPy skeletonization & Zhang-Shasha Tree Edit Distance (NED, arXiv:2206.10540)
@@ -178,15 +192,33 @@ def _tree_edit_distance(t1: _TNode, t2: _TNode) -> int:
         return _zss_distance_pure(t1, t2)
 
 
+def _round_srsd_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
+    repl: dict[sp.Basic, sp.Basic] = {}
+    for atom in sp.preorder_traversal(expr):
+        if isinstance(atom, sp.Float):
+            val = float(atom)
+            if not np.isfinite(val):
+                continue
+            if abs(val) < 1e-12:
+                repl[atom] = sp.Integer(0)
+            else:
+                nearest = round(val)
+                if abs(nearest) <= 10 and abs(val - nearest) <= 1e-4 * max(1.0, abs(nearest)):
+                    repl[atom] = sp.Integer(int(nearest))
+                else:
+                    repl[atom] = sp.Float(f"{val:.{sig_digits}g}", sig_digits)
+    return expr.xreplace(repl) if repl else expr
+
+
 def compute_srsd_ned_and_exact(
     pred_str: str,
     gt_str: str,
     n_features: int,
     nmse: float,
 ) -> tuple[float, int]:
-    """Compute Normalized Edit Distance (NED in [0, 1]) and exact symbolic match flag."""
+    """Compute Normalized Edit Distance (NED in [0, 1]) and strict SymPy exact match (NO numeric fallback)."""
     if not gt_str:
-        return float("nan"), int(np.isfinite(nmse) and nmse < 1e-10)
+        return float("nan"), 0
     if not pred_str or len(pred_str) > 2000:
         return 1.0, 0
     locals_map = sympy_locals_for_hroch(n_features)
@@ -197,42 +229,46 @@ def compute_srsd_ned_and_exact(
     except Exception:
         return 1.0, 0
 
-    # Check exact symbolic equivalence first (handles algebraically equivalent forms like x0*(x1+x2) vs x0*x1+x0*x2)
+    # Check exact symbolic equivalence first (never credit bloated formulas > 60 ops).
     is_exact = False
     if np.isfinite(nmse) and nmse < 1e-6 and len(pred_str) <= 500:
         try:
             with sympy_timeout(5):
-                diff = sp.simplify(pred_expr - gt_expr, ratio=1)
-                if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-6):
-                    is_exact = True
+                if sp.count_ops(pred_expr) <= 60:
+                    pr_r = _round_srsd_floats(pred_expr.subs(sp.pi, sp.Float(float(sp.pi.evalf()), 15)))
+                    gt_r = _round_srsd_floats(gt_expr.subs(sp.pi, sp.Float(float(sp.pi.evalf()), 15)))
+                    diff = sp.simplify(sp.powdenest(pr_r - gt_r, force=True), ratio=1)
+                    if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-4):
+                        is_exact = True
+                    elif nmse < 1e-10:
+                        ratio = sp.simplify(sp.powdenest(pr_r / gt_r, force=True), ratio=1)
+                        if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
+                            is_exact = True
         except Exception:
             pass
-        if not is_exact and nmse < 1e-10:
-            # Also check ratio ~ 1 for multiplicative equivalence when constants have slight rounding
-            try:
-                with sympy_timeout(5):
-                    ratio = sp.simplify(pred_expr / gt_expr, ratio=1)
-                    if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
-                        is_exact = True
-            except Exception:
-                pass
 
     if is_exact:
         return 0.0, 1
 
     try:
         with sympy_timeout(5):
+            if _UPSTREAM_SRSD_SYMPY2ZSS is not None and _UPSTREAM_SRSD_COMPUTE_DIST is not None:
+                if sp.count_ops(pred_expr) > 120:
+                    return 1.0, 0
+                t_pred = _UPSTREAM_SRSD_SYMPY2ZSS(pred_expr.evalf())
+                t_gt = _UPSTREAM_SRSD_SYMPY2ZSS(gt_expr.evalf())
+                ned = float(_UPSTREAM_SRSD_COMPUTE_DIST(t_pred, t_gt, normalizes=True))
+                return ned, int(ned == 0.0 and np.isfinite(nmse) and nmse < 1e-4)
             gt_skel = _skeletonize_sympy(gt_expr)
             pred_skel = _skeletonize_sympy(pred_expr)
             t_gt = _sympy_to_tree(gt_skel)
             t_pred = _sympy_to_tree(pred_skel)
             gt_nodes = max(1, _tree_size(t_gt))
-            # Guard against pathological giant trees slowing down TED
             if _tree_size(t_pred) > 120:
                 return 1.0, 0
             dist = _tree_edit_distance(t_pred, t_gt)
             ned = min(1.0, float(dist) / float(gt_nodes))
-            return ned, int(dist == 0)
+            return ned, int(dist == 0 and np.isfinite(nmse) and nmse < 1e-4)
     except Exception:
         return 1.0, 0
 
@@ -525,8 +561,8 @@ def eval_srsd_task(
         "r2_999": int(m["r2"] >= 0.999),
         "nmse_1e6": int(nmse < 1e-6),
         "ast_length": int(reg.best_model_.ast_length),
-        "gt_equation": gt_str[:200],
-        "equation": eq_str[:200],
+        "gt_equation": gt_str,
+        "equation": eq_str,
         **m,
     }
 

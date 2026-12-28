@@ -184,7 +184,7 @@ def eval_pmlb_dataset(
                 "imbalance_ratio": round(imbalance_ratio, 2),
                 "fit_time_s": fit_s,
                 "ast_length": ast_len,
-                "equation": eq[:200],
+                "equation": eq,
                 "error": err,
                 **m,
             }
