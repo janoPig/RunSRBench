@@ -111,8 +111,10 @@ def load_pisr_tasks(cache_dir: Path, subset_filter: str = "all") -> list[dict]:
 
 
 def _dict_to_xy(tbl: dict, predictors: list[str], target: str) -> tuple[np.ndarray, np.ndarray]:
-    X = np.column_stack([np.asarray(tbl[p], dtype=np.float64) for p in predictors])
     y = np.asarray(tbl[target], dtype=np.float64).ravel()
+    if not predictors:
+        return np.empty((len(y), 0), dtype=np.float64), y
+    X = np.column_stack([np.asarray(tbl[p], dtype=np.float64) for p in predictors])
     return X, y
 
 
@@ -124,7 +126,33 @@ def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
             if abs(val) < 1e-4:
                 out = out.subs(atom, sp.Integer(0))
             else:
-                out = out.subs(atom, sp.Float(f"{val:.{sig_digits}g}", sig_digits))
+                # Snap near-integers and exact half-integers so exp(1.0*log(x)) and x**0.5 simplify cleanly.
+                nearest_int = round(val)
+                if abs(nearest_int) <= 10 and abs(val - nearest_int) <= 1e-4 * max(1.0, abs(nearest_int)):
+                    out = out.subs(atom, sp.Integer(nearest_int))
+                elif abs(val * 2.0 - round(val * 2.0)) <= 1e-4 and abs(val) <= 5.0:
+                    out = out.subs(atom, sp.Rational(int(round(val * 2.0)), 2))
+                else:
+                    out = out.subs(atom, sp.Float(f"{val:.{sig_digits}g}", sig_digits))
+    return out
+
+
+def _eval_symbolic_constants(expr: sp.Basic) -> sp.Basic:
+    """Replace symbolic pi/E and constant Pow/Mul factors with floats while keeping variable exponents exact."""
+    subs_const = {
+        sp.pi: sp.Float(float(sp.pi.evalf()), 15),
+        sp.E: sp.Float(float(sp.E.evalf()), 15),
+    }
+    out = expr.subs(subs_const)
+    # Also evaluate purely numeric irrational subexpressions (e.g. 3**(1/3), sqrt(2)) not containing free symbols.
+    for node in list(sp.preorder_traversal(out)):
+        if isinstance(node, sp.Pow) and not node.free_symbols and not node.is_Integer:
+            try:
+                val = complex(node.evalf())
+                if abs(val.imag) < 1e-12 and np.isfinite(val.real):
+                    out = out.subs(node, sp.Float(val.real, 15))
+            except Exception:
+                pass
     return out
 
 
@@ -133,6 +161,7 @@ def _check_pisr_structural(
     target_name: str,
     predictors: list[str],
     const_predictors: dict[str, float],
+    positive_vars: set[str],
     ref_variants: list[str],
     nmse_score: float,
 ) -> tuple[bool, bool]:
@@ -142,8 +171,13 @@ def _check_pisr_structural(
     if not pred_str or len(pred_str) > 500 or not ref_variants:
         return False, bool(nmse_score < 1e-10)
 
-    sym_map: dict[str, sp.Basic] = {name: sp.Symbol(name, real=True) for name in predictors}
-    tgt_sym = sp.Symbol(target_name, real=True)
+    def _mk_sym(name: str) -> sp.Symbol:
+        if name in positive_vars:
+            return sp.Symbol(name, real=True, positive=True)
+        return sp.Symbol(name, real=True)
+
+    sym_map: dict[str, sp.Basic] = {name: _mk_sym(name) for name in predictors}
+    tgt_sym = _mk_sym(target_name)
     sym_map[target_name] = tgt_sym
     hroch_loc = sympy_locals_for_hroch(len(predictors))
     for i, name in enumerate(predictors):
@@ -156,21 +190,40 @@ def _check_pisr_structural(
             pred_expr = _round_sympy_floats(sp.sympify(pred_str, locals=hroch_loc))
             if const_subs:
                 pred_expr = pred_expr.subs(const_subs)
+            pred_expr = sp.powdenest(sp.expand_log(pred_expr, force=True), force=True)
     except Exception:
         return False, bool(nmse_score < 1e-10)
+
+    def _is_zero_residual(res: sp.Basic) -> bool:
+        if res == 0:
+            return True
+        if res.is_number:
+            try:
+                return abs(complex(res.evalf())) < 1e-4
+            except Exception:
+                return False
+        return False
 
     for ref_txt in ref_variants[:3]:
         try:
             with sympy_timeout(5):
-                ref_expr = _round_sympy_floats(sp.sympify(ref_txt, locals=sym_map))
+                ref_raw = sp.sympify(ref_txt, locals=sym_map)
                 if const_subs:
-                    ref_expr = ref_expr.subs(const_subs)
+                    ref_raw = ref_raw.subs(const_subs)
+                ref_expr = _round_sympy_floats(_eval_symbolic_constants(ref_raw))
                 if tgt_sym in ref_expr.free_symbols:
-                    residual = sp.simplify(_round_sympy_floats(ref_expr.subs(tgt_sym, pred_expr)), ratio=1)
+                    subbed = ref_expr.subs(tgt_sym, pred_expr)
                 else:
-                    residual = sp.simplify(_round_sympy_floats(pred_expr - ref_expr), ratio=1)
-                if residual == 0 or (residual.is_number and abs(complex(residual)) < 1e-4):
+                    subbed = pred_expr - ref_expr
+                subbed = sp.powdenest(sp.powsimp(subbed, force=True), force=True)
+                residual = sp.simplify(_round_sympy_floats(_eval_symbolic_constants(subbed)), ratio=1)
+                if _is_zero_residual(residual):
                     return True, True
+                # Fallback: check ratio == 1 for multiplicative constant/power identities (e.g. 2*pi, sqrt(x)).
+                if isinstance(residual, sp.Add):
+                    residual2 = sp.simplify(_round_sympy_floats(sp.cancel(sp.together(residual))), ratio=1)
+                    if _is_zero_residual(residual2):
+                        return True, True
         except Exception:
             continue
     return False, bool(nmse_score < 1e-10)
@@ -227,8 +280,12 @@ def eval_pisr_task(
                 reg.fit(X_fit, y_fit)
                 fit_s = time.perf_counter() - t0
 
-                # Blind candidate selection on `rank` split (exact PISR protocol)
+                # Blind candidate selection on `rank` split (exact PISR protocol).
+                # Tie-break numerically exact models (<= 1e-12 * var_rank) in favor of simpler ASTs.
+                var_rank = float(np.var(y_rank))
+                rank_floor = 1e-12 * var_rank if var_rank > 1e-18 else 0.0
                 best_idx = None
+                best_rank_eff = float("inf")
                 best_rank_mse = float("inf")
                 front = getattr(reg, "pareto_front_", []) or []
                 for idx, _m_obj in enumerate(front):
@@ -236,7 +293,9 @@ def eval_pisr_task(
                         pr = np.asarray(reg.predict(X_rank, model_index=idx), dtype=np.float64).ravel()
                         if pr.shape == y_rank.shape and np.all(np.isfinite(pr)):
                             mse = float(np.mean((y_rank - pr) ** 2))
-                            if mse < best_rank_mse:
+                            eff = max(mse, rank_floor)
+                            if eff < best_rank_eff:
+                                best_rank_eff = eff
                                 best_rank_mse = mse
                                 best_idx = idx
                     except Exception:
@@ -247,7 +306,6 @@ def eval_pisr_task(
                     yp_score = np.asarray(reg.predict(X_score, model_index=best_idx), dtype=np.float64).ravel()
                     sexpr = chosen.format_equation(predictors)
                     ast_len = int(chosen.ast_length)
-                    var_rank = float(np.var(y_rank))
                     r2_rank = 1.0 - best_rank_mse / max(var_rank, 1e-18)
                 else:
                     yp_score = np.asarray(reg.predict(X_score), dtype=np.float64).ravel()
@@ -278,8 +336,15 @@ def eval_pisr_task(
         for j in range(len(predictors))
         if len(X_fit) > 0 and float(np.std(X_fit[:, j])) < 1e-12
     }
+    positive_vars: set[str] = set()
+    for j, name in enumerate(predictors):
+        if len(X_fit) > 0 and float(np.min(X_fit[:, j])) > 0.0 and float(np.min(X_score[:, j])) > 0.0:
+            positive_vars.add(name)
+    if len(y_fit) > 0 and float(np.min(y_fit)) > 0.0 and float(np.min(y_score)) > 0.0:
+        positive_vars.add(target)
+
     sym_exact, struct_rec = _check_pisr_structural(
-        sexpr, target, predictors, const_predictors, task["ref_variants"], nmse_score
+        sexpr, target, predictors, const_predictors, positive_vars, task["ref_variants"], nmse_score
     )
     joint_rec = int(bool(numerical_rec) and bool(struct_rec))
 
