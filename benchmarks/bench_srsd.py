@@ -186,10 +186,13 @@ def compute_srsd_ned_and_exact(
     """Compute Normalized Edit Distance (NED in [0, 1]) and exact symbolic match flag."""
     if not gt_str:
         return float("nan"), int(np.isfinite(nmse) and nmse < 1e-10)
+    if not pred_str or len(pred_str) > 2000:
+        return 1.0, 0
     locals_map = sympy_locals_for_hroch(n_features)
     try:
-        gt_expr = sp.sympify(gt_str, locals=locals_map)
-        pred_expr = sp.sympify(pred_str, locals=locals_map)
+        with sympy_timeout(5):
+            gt_expr = sp.sympify(gt_str, locals=locals_map)
+            pred_expr = sp.sympify(pred_str, locals=locals_map)
     except Exception:
         return 1.0, 0
 
@@ -217,17 +220,18 @@ def compute_srsd_ned_and_exact(
         return 0.0, 1
 
     try:
-        gt_skel = _skeletonize_sympy(gt_expr)
-        pred_skel = _skeletonize_sympy(pred_expr)
-        t_gt = _sympy_to_tree(gt_skel)
-        t_pred = _sympy_to_tree(pred_skel)
-        gt_nodes = max(1, _tree_size(t_gt))
-        # Guard against pathological giant trees slowing down TED
-        if _tree_size(t_pred) > 120:
-            return 1.0, 0
-        dist = _tree_edit_distance(t_pred, t_gt)
-        ned = min(1.0, float(dist) / float(gt_nodes))
-        return ned, int(dist == 0)
+        with sympy_timeout(5):
+            gt_skel = _skeletonize_sympy(gt_expr)
+            pred_skel = _skeletonize_sympy(pred_expr)
+            t_gt = _sympy_to_tree(gt_skel)
+            t_pred = _sympy_to_tree(pred_skel)
+            gt_nodes = max(1, _tree_size(t_gt))
+            # Guard against pathological giant trees slowing down TED
+            if _tree_size(t_pred) > 120:
+                return 1.0, 0
+            dist = _tree_edit_distance(t_pred, t_gt)
+            ned = min(1.0, float(dist) / float(gt_nodes))
+            return ned, int(dist == 0)
     except Exception:
         return 1.0, 0
 

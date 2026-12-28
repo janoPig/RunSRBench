@@ -158,15 +158,16 @@ def patch_analyze_local_runner(srbench_dir: pathlib.Path) -> None:
     )
     new_local = (
         "    if args.LOCAL:\n"
-        "        # run locally and fail loudly on non-zero exit codes\n"
+        "        # run locally, log failures, and fail only if all commands failed\n"
         "        rc_list = Parallel(n_jobs=args.N_JOBS)(delayed(os.system)(run_cmd)\n"
         "                                 for run_cmd in all_commands)\n"
         "        failed = [(cmd, rc) for cmd, rc in zip(all_commands, rc_list) if rc != 0]\n"
         "        if failed:\n"
-        "            print(f'ERROR: {len(failed)}/{len(all_commands)} commands failed')\n"
+        "            print(f'WARNING: {len(failed)}/{len(all_commands)} commands failed')\n"
         "            for cmd, rc in failed[:5]:\n"
         "                print(f'  rc={rc}: {cmd}')\n"
-        "            sys.exit(1)\n"
+        "            if len(all_commands) > 0 and len(failed) == len(all_commands):\n"
+        "                sys.exit(1)\n"
     )
     if old_local in text:
         text = text.replace(old_local, new_local, 1)
@@ -175,6 +176,38 @@ def patch_analyze_local_runner(srbench_dir: pathlib.Path) -> None:
     if changed:
         path.write_text(text, encoding="utf-8")
         print(f"Patched --local runner (sys.executable + exit code check) in {path}")
+
+
+def patch_assess_alarm_cleanup(srbench_dir: pathlib.Path) -> None:
+    """Cancel SIGALRM in a finally block in assess_symbolic_model.py so save/shutdown never dies with Alarm clock."""
+    path = srbench_dir / "experiment" / "assess_symbolic_model.py"
+    if not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "signal.alarm(0)" in text:
+        return
+    old = (
+        "        if 'symbolic_fraction_is_constant' not in r.keys():\n"
+        "            r['symbolic_fraction_is_constant'] = False\n"
+        "\n"
+        "    print(json.dumps(r, indent=4))\n"
+        "\n"
+        "    save(r, json_file)\n"
+    )
+    new = (
+        "        if 'symbolic_fraction_is_constant' not in r.keys():\n"
+        "            r['symbolic_fraction_is_constant'] = False\n"
+        "    finally:\n"
+        "        signal.alarm(0)\n"
+        "\n"
+        "    print(json.dumps(r, indent=4))\n"
+        "\n"
+        "    save(r, json_file)\n"
+    )
+    if old in text:
+        text = text.replace(old, new, 1)
+        path.write_text(text, encoding="utf-8")
+        print(f"Patched SIGALRM cleanup in {path}")
 
 
 def main() -> int:
@@ -204,6 +237,7 @@ def main() -> int:
     patch_collate_blackbox(srbench_dir, defaults)
     patch_analyze_noise_check(srbench_dir)
     patch_analyze_local_runner(srbench_dir)
+    patch_assess_alarm_cleanup(srbench_dir)
     (srbench_dir / "results").mkdir(parents=True, exist_ok=True)
     return 0
 

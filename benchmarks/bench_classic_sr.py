@@ -201,7 +201,7 @@ def eval_problem(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--time-limit", type=str, default="1s")
-    parser.add_argument("--seeds", type=str, default="0,1,2,3,4")
+    parser.add_argument("--seeds", type=str, default="0,1,2,3,4,5,6,7,8,9", help="10 independent seeds (DSR/uDSR protocol)")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--n-jobs", type=int, default=1)
