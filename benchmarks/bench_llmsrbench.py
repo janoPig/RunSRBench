@@ -468,7 +468,7 @@ def _skeletonize_expr(expr: sp.Basic, var_names: set[str]) -> sp.Basic:
         if not node.args:
             return node
         new_args = [_rec(a, False) for a in node.args]
-        if isinstance(node, (sp.Mul, sp.Add)):
+        if isinstance(node, sp.Mul):
             non_c = [a for a in new_args if a != c_sym]
             has_c = len(non_c) < len(new_args)
             if not non_c:
@@ -477,6 +477,43 @@ def _skeletonize_expr(expr: sp.Basic, var_names: set[str]) -> sp.Basic:
             if len(merged) == 1:
                 return merged[0]
             return node.func(*merged, evaluate=False)
+        if isinstance(node, sp.Add):
+            non_c = [a for a in new_args if a != c_sym]
+            has_c = len(non_c) < len(new_args)
+            if not non_c:
+                return c_sym
+            # Combine duplicate linear basis terms (e.g. E0*alpha*T0*eps + E0*eps -> C*eps)
+            # that SymPy could not merge before distinct parameter symbols collapsed to C.
+            dedup_order: list[tuple] = []
+            dedup_terms: dict[tuple, tuple[sp.Basic, bool]] = {}
+            for term in non_c:
+                if isinstance(term, sp.Mul):
+                    factors = [f for f in term.args if f != c_sym]
+                    term_has_c = len(factors) < len(term.args)
+                    basis = factors[0] if len(factors) == 1 else sp.Mul(*factors, evaluate=False)
+                else:
+                    basis = term
+                    term_has_c = False
+                bkey = _canonical_tree_key(basis)
+                if bkey not in dedup_terms:
+                    dedup_order.append(bkey)
+                    dedup_terms[bkey] = (basis, term_has_c)
+                else:
+                    # Two terms sharing the same variable basis sum to a parameterized multiple C * basis.
+                    dedup_terms[bkey] = (dedup_terms[bkey][0], True)
+            rebuilt_terms: list[sp.Basic] = [c_sym] if has_c else []
+            for bkey in dedup_order:
+                basis, term_has_c = dedup_terms[bkey]
+                if term_has_c:
+                    if isinstance(basis, sp.Mul):
+                        rebuilt_terms.append(sp.Mul(c_sym, *basis.args, evaluate=False))
+                    else:
+                        rebuilt_terms.append(sp.Mul(c_sym, basis, evaluate=False))
+                else:
+                    rebuilt_terms.append(basis)
+            if len(rebuilt_terms) == 1:
+                return rebuilt_terms[0]
+            return sp.Add(*rebuilt_terms, evaluate=False)
         if all(a == c_sym for a in new_args):
             return c_sym
         try:
@@ -495,6 +532,57 @@ def _canonical_tree_key(expr: sp.Basic) -> tuple:
     if isinstance(expr, (sp.Add, sp.Mul)):
         children.sort()
     return (type(expr).__name__, tuple(children))
+
+
+def _is_const_leaf_key(key: tuple) -> bool:
+    """True iff `key` represents the parameter placeholder `C` or a numeric exponent constant (never a variable)."""
+    if len(key) != 1 or not isinstance(key[0], str):
+        return False
+    tok = key[0]
+    if tok == "C":
+        return True
+    try:
+        sp.Rational(tok)
+        return True
+    except Exception:
+        return False
+
+
+def _trees_match_with_param_exp(pred_key: tuple, gt_key: tuple) -> bool:
+    """Match canonical skeleton keys, allowing a concrete constant exponent ONLY where GT has a symbolic parameter exponent C."""
+    if pred_key == gt_key:
+        return True
+    if len(pred_key) != 2 or len(gt_key) != 2 or pred_key[0] != gt_key[0]:
+        return False
+    op = gt_key[0]
+    p_children, g_children = pred_key[1], gt_key[1]
+    if len(p_children) != len(g_children):
+        return False
+    if op == "Pow":
+        p_base, p_exp = p_children
+        g_base, g_exp = g_children
+        if not _trees_match_with_param_exp(p_base, g_base):
+            return False
+        if g_exp == ("C",) and _is_const_leaf_key(p_exp):
+            return True
+        return _trees_match_with_param_exp(p_exp, g_exp)
+    if op in ("Add", "Mul"):
+        # Match children greedily/backtracking (small arity) so parameterized Pow children align even if sort order differs.
+        used = [False] * len(p_children)
+
+        def _bt(i: int) -> bool:
+            if i == len(g_children):
+                return True
+            for j in range(len(p_children)):
+                if not used[j] and _trees_match_with_param_exp(p_children[j], g_children[i]):
+                    used[j] = True
+                    if _bt(i + 1):
+                        return True
+                    used[j] = False
+            return False
+
+        return _bt(0)
+    return all(_trees_match_with_param_exp(pc, gc) for pc, gc in zip(p_children, g_children))
 
 
 def check_llmsr_symbolic(
@@ -564,9 +652,9 @@ def check_llmsr_symbolic(
                     (sp.expand(gt_r), sp.expand(pr_r)),
                     (sp.cancel(gt_r), sp.cancel(pr_r)),
                 ):
-                    if _canonical_tree_key(_skeletonize_expr(p_cand, var_names)) == _canonical_tree_key(
-                        _skeletonize_expr(g_cand, var_names)
-                    ):
+                    p_key = _canonical_tree_key(_skeletonize_expr(p_cand, var_names))
+                    g_key = _canonical_tree_key(_skeletonize_expr(g_cand, var_names))
+                    if p_key == g_key or _trees_match_with_param_exp(p_key, g_key):
                         struct_match = 1
                         break
     except Exception:

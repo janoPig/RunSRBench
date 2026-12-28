@@ -255,13 +255,32 @@ def collect_provenance(
     repo_root: Path = ROOT,
 ) -> dict[str, Any]:
     """Build a JSON-serializable provenance and integrity manifest for a benchmark report."""
-    hroch2_ver = "not-installed"
+    hroch2_ver = ""
     try:
         import hroch2
 
-        hroch2_ver = str(getattr(hroch2, "__version__", "installed"))
+        native_fn = getattr(hroch2, "native_version", None)
+        native_v = f" (native {native_fn()})" if callable(native_fn) else ""
+        hroch2_ver = f"{getattr(hroch2, '__version__', 'installed')}{native_v}"
     except Exception:
-        pass
+        # In CI, the report job restores the public venv without installing hroch2;
+        # surface the evaluated HROCH2 label(s) from shard CSVs instead of a misleading 'not-installed'.
+        alg_names: set[str] = set()
+        for df in suites.values():
+            if "hroch2_version" in df.columns:
+                vals = [str(v).strip() for v in df["hroch2_version"].dropna().unique() if str(v).strip()]
+                if vals:
+                    hroch2_ver = vals[0]
+                    break
+            if "algorithm" in df.columns:
+                for a in df["algorithm"].dropna().astype(str).unique():
+                    if a.upper().startswith("HROCH2"):
+                        alg_names.add(a)
+        if not hroch2_ver:
+            if alg_names:
+                hroch2_ver = f"evaluated in worker shards ({', '.join(sorted(alg_names))})"
+            else:
+                hroch2_ver = "not-installed in report runner"
 
     sympy_ver = "not-installed"
     try:

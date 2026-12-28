@@ -137,6 +137,8 @@ def section_digen(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "",
         f"> **Protocol**: 40 synthetic nonlinear binary classification datasets generated via HIBACHI to maximally differentiate classifiers ({cite('digen2022')}). Official **10-fold Stratified CV (`random_state=42`)** evaluated on AUROC, AUPRC, Balanced Accuracy, and Log-Loss; in-run baselines (`LogReg`, `RandomForest`, `HistGB`) are fitted on the **exact same 10 folds**.",
         "",
+        "### Measured Results (This Run)",
+        "",
         md_table(
             ["Algorithm", "Datasets", "Mean AUROC", "Mean AUPRC", "Mean Bal. Acc", "Mean Log-Loss", "Med AST", "Med Time (s)"],
             rows,
@@ -697,6 +699,8 @@ def section_classic_sr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         "",
         f"> **Protocol**: 55 canonical noiseless SR benchmarks (Nguyen 1-12, Nguyen-c, Livermore 1-22, Constant 1-8, Keijzer, Vladislavleva, Korns, Pagie, Jin) using standard domain intervals ({cite('dsr2021')}, {cite('nggp2021')}, {cite('udsr2022')}). Strict Exact Recovery verifies algebraic equivalence via SymPy (`simplify(pred - gt) == 0`) alongside numerical recovery (`NMSE < 1e-10`).",
         "",
+        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        "",
         md_table(
             ["Family", "Equations", "Exact Recovery", "NMSE < 1e-10", "Med $R^2$", "Med AST", "Med Time (s)"],
             rows,
@@ -783,6 +787,8 @@ def section_srsd(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         f"## SRSD-Feynman Benchmark — {cite('srsd2024')} ({_bold_if_hroch(alg_name)})",
         "",
         f"> **Protocol**: Official SRSD-Feynman datasets from HuggingFace (`yoshitomo-matsubara/srsd-feynman_*`, {cite('srsd2024')}): 30 Easy + 40 Medium + 50 Hard physics laws sampled over realistic physical orders of magnitude ($10^{{-30}}..10^{{30}}$), evaluated both clean and with injected irrelevant dummy variables (`+dummy`). Structural **Normalized Edit Distance (NED)** is computed via Zhang-Shasha tree edit distance on constant-skeletonized SymPy trees (`0.000` = exact structural recovery).",
+        "",
+        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
         "",
         md_table(
             ["Tier", "Equations", "Mean NED (↓)", "Exact Soln (↑)", "$R^2 \\ge 0.999$", "Zero-Dummy (↑)", "Var F1 (↑)", "Med AST"],
@@ -985,6 +991,8 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` [111] + 4 `lsr_synth` domains [128]: chemistry, biology, physics oscillators, material science; {cite('llmsrbench2025')}). Official pointwise accuracy $\\mathrm{{Acc}}_{{\\tau}} = \\mathbb{{1}}(\\max_i |(\\hat{{y}}_i - y_i)/y_i| \\le \\tau)$ is evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** splits for $\\tau \\in \\{{0.1, 0.01, 0.001\\}}$ alongside **Symbolic Accuracy (SA)** via SymPy equivalence & structural skeleton verification (`Exact` = strict SymPy difference/ratio equivalence). Note: `HROCH2` operates purely on numerical `(X, y)` arrays on 1 CPU thread without variable-name text prompts or LLM API calls.",
         *synth_warn,
         "",
+        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        "",
         md_table(
             [
                 "Split",
@@ -1040,6 +1048,7 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
 
 
 def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
+    alg_name = str(df["algorithm"].iloc[0]) if "algorithm" in df.columns and len(df) else "HROCH2"
     subsets = [
         ("All PISR-1330", df),
         ("Physical-source (978)", df[df["collection"] == "physical_978"]),
@@ -1063,23 +1072,23 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             [
                 label,
                 f"{n_probs} ({n_runs})",
-                f"{num_pct:.1f}% ({int(sub['numerical_recovery'].sum())})",
+                f"**{num_pct:.1f}%** ({int(sub['numerical_recovery'].sum())})",
+                f"**{sym_pct:.1f}%** ({int(sym_col.sum())})",
+                f"**{jnt_pct:.1f}%** ({int(sub['joint_recovery'].sum())})",
                 f"{ex_num_pct:.1f}% ({int(ex_num_col.sum())})",
-                f"{sym_pct:.1f}% ({int(sym_col.sum())})",
-                f"{jnt_pct:.1f}% ({int(sub['joint_recovery'].sum())})",
                 fmt_num(sub["r2_zero"].median(), 4),
                 fmt_num(sub["ast_length"].median(), 1),
                 fmt_num(sub["fit_time_s"].median(), 2),
             ]
         )
         plot_rows.append({"Subset": label, "Metric": "Numerical (R²>0.99)", "Rate (%)": num_pct})
+        plot_rows.append({"Subset": label, "Metric": "Structural (SymPy Exact)", "Rate (%)": sym_pct})
         plot_rows.append({"Subset": label, "Metric": "Exact Numeric (NMSE<1e-10)", "Rate (%)": ex_num_pct})
-        plot_rows.append({"Subset": label, "Metric": "Symbolic Exact (SymPy)", "Rate (%)": sym_pct})
 
     if plot_rows:
         fig, ax = plt.subplots(figsize=(8.5, 4.2))
         sns.barplot(data=pd.DataFrame(plot_rows), x="Subset", y="Rate (%)", hue="Metric", ax=ax)
-        ax.set_title("PISR-1330 Recovery Rates Across Subsets")
+        ax.set_title(f"PISR-1330 Recovery Rates ({alg_name})")
         ax.set_ylim(0, 105)
         ax.tick_params(axis="x", rotation=12)
         _save_fig(fig, fig_dir / "pisr_recovery.png")
@@ -1092,27 +1101,31 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     exec_row = [
         "PISR-1330 (Physics & Cross-Domain)",
         f"{int(df['law_id'].nunique())} ({len(df)} runs)",
-        f"Num={num_all:.1f}%, SymExact={sym_all:.1f}%, Joint={jnt_all:.1f}%{p797_txt}",
-        "PISR: 55.7% Num / 47.2% Joint; PySR(797): 75.7% / 63.8%",
+        f"Num={num_all:.1f}%, Struct={sym_all:.1f}%, Joint={jnt_all:.1f}%{p797_txt}",
+        "PISR: 55.7% Num / 49.1% Struct / 47.2% Joint; PySR(797): 75.7% / 64.2% / 63.8%",
         fmt_num(df["ast_length"].median(), 1),
     ]
     lines = [
-        "## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression",
+        f"## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression ({_bold_if_hroch(alg_name)})",
         "",
-        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Numerical recovery requires held-out $R^2 > 0.99$; Symbolic Exact is pure SymPy $F(y,x)=0$ with zero numeric fallback.",
+        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Metric columns match the PISR paper 1-to-1: **Numerical** = held-out $R^2 > 0.99$; **Structural (SymPy Exact)** = pure SymPy symbolic equivalence $F(y,x)=0$ (zero numeric fallback); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column not reported in the PISR paper.",
         "",
         "![PISR-1330 Recovery](figs/pisr_recovery.png)",
         "",
+        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        "",
         md_table(
-            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Exact Numeric (NMSE<1e-10)", "Symbolic Exact (SymPy)", "Joint (Num & Sym)", "Med R²", "Med AST", "Med Time (s)"],
+            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Exact Numeric (NMSE<1e-10)", "Med R²", "Med AST", "Med Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
         "### Published Literature Reference on PISR-1330 (Official Repository Table)",
         "",
+        "> Columns **Numerical**, **Structural (SymPy Exact)**, and **Joint** below correspond 1-to-1 to the same three columns in the Measured Results table above.",
+        "",
         md_table(
-            ["Collection", "Published Method", "Numerical", "Structural", "Joint", "Method Family", "Reference"],
+            ["Collection", "Published Method", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Method Family", "Reference"],
             PISR_PUBLISHED_TABLE,
             ["---", "---", "---:", "---:", "---:", "---", "---"],
         ),
@@ -1180,6 +1193,8 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         f"> **Protocol**: Official 63 ODEs (1D–4D, 2 initial conditions each) from `sdascoli/odeformer` ({cite('odebench2024')}) under clean ($\\sigma=0$) and 5% multiplicative noise ($\\sigma=0.05$). Discovered $\\dot{{x}}_k = f_k(x)$ systems are numerically re-integrated with LSODA over the full time horizon; headline metric is trajectory $R^2 > 0.9$.",
         "",
         "![ODEBench Trajectory Accuracy](figs/odebench_accuracy.png)",
+        "",
+        "### Measured Results (This Run)",
         "",
         md_table(
             ["Noise σ", "Algorithm", "ODEs (Traj)", "Acc (R²>0.9)", "Acc (R²>0.99)", "Med R²", "LSODA OK", "Med AST", "Med Time (s)"],
@@ -1257,6 +1272,8 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
         "",
         "![SRBench 2.0 R2](figs/srbench2025_r2.png)",
         "",
+        "### Measured Results (This Run)",
+        "",
         md_table(
             ["Track", "Algorithm", "Datasets", "Median R²", "Mean R²", "Median NMSE", "Med AST", "Med Time (s)"],
             rows,
@@ -1327,6 +1344,8 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
         "",
         "![OpenML-CTR23 R2](figs/openml_ctr23_r2.png)",
         "",
+        "### Measured Results (This Run)",
+        "",
         md_table(
             ["Algorithm", "Datasets", "Median R²", "Mean R²", "Median NRMSE", "Med AST", "Med Time (s)"],
             rows,
@@ -1348,6 +1367,16 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
 def render_sample_equations(suites: dict[str, pd.DataFrame]) -> str:
     """Render a compact showcase table of top discovered symbolic equations across evaluated suites."""
     rows: list[list[str]] = []
+    metric_specs = (
+        ("r2", "R²", 4, 0.90),
+        ("r2_score", "R²", 4, 0.90),
+        ("id_r2", "ID R²", 4, 0.90),
+        ("oos_r2", "OOS R²", 4, 0.90),
+        ("auroc", "AUC", 4, 0.70),
+        ("c_index", "C-idx", 4, 0.65),
+        ("accuracy", "Acc", 4, 0.80),
+    )
+    pass_cols = ("symbolic_exact", "sym_exact", "sym_acc", "exact_recovery", "exact_solution", "exact_match")
     for suite_name, df in suites.items():
         eq_col = "equation" if "equation" in df.columns else ("best_equation" if "best_equation" in df.columns else None)
         if eq_col is None:
@@ -1357,18 +1386,56 @@ def render_sample_equations(suites: dict[str, pd.DataFrame]) -> str:
             sub = sub[sub["algorithm"].astype(str).str.upper().str.startswith("HROCH2")]
         if sub.empty:
             continue
-        # Pick up to 2 compact, high-performing formulas per suite.
+        # Pick up to 2 compact, genuinely high-performing non-trivial formulas per suite
+        # (never showcase failed AST=1 constant fallbacks when real symbolic solutions exist).
         ast_col = "ast_length" if "ast_length" in sub.columns else ("best_ast_length" if "best_ast_length" in sub.columns else None)
-        if ast_col:
-            sub = sub.sort_values(ast_col, ascending=True)
+        ast_vals = pd.to_numeric(sub[ast_col], errors="coerce").fillna(999.0) if ast_col else pd.Series(5.0, index=sub.index)
+        nontrivial = ast_vals >= 3
+
+        # Identify primary numeric accuracy column for ranking.
+        m_col_found = None
+        m_thresh = 0.0
+        for mcol, _lbl, _dig, thresh in metric_specs:
+            if mcol in sub.columns:
+                m_col_found = mcol
+                m_thresh = thresh
+                break
+
+        pass_mask = pd.Series(False, index=sub.index)
+        for pcol in pass_cols:
+            if pcol in sub.columns:
+                pass_mask = pass_mask | (pd.to_numeric(sub[pcol], errors="coerce").fillna(0) >= 1)
+
+        if suite_name == "approx" and "max_error" in sub.columns:
+            acc_mask = pd.to_numeric(sub["max_error"], errors="coerce") <= 1e-2
+        elif m_col_found is not None:
+            acc_mask = pd.to_numeric(sub[m_col_found], errors="coerce") >= m_thresh
+        else:
+            acc_mask = pd.Series(True, index=sub.index)
+
+        # Tiered selection: (1) symbolic pass + nontrivial -> (2) high accuracy + nontrivial -> (3) best accuracy overall.
+        if (pass_mask & nontrivial).any():
+            cand = sub[pass_mask & nontrivial].copy()
+            cand = cand.assign(_ast=ast_vals[cand.index]).sort_values("_ast", ascending=True)
+        elif (acc_mask & nontrivial).any():
+            cand = sub[acc_mask & nontrivial].copy()
+            cand = cand.assign(_ast=ast_vals[cand.index]).sort_values("_ast", ascending=True)
+        elif m_col_found is not None:
+            cand = sub.assign(_m=pd.to_numeric(sub[m_col_found], errors="coerce").fillna(-1e9)).sort_values("_m", ascending=False)
+        else:
+            cand = sub.assign(_ast=ast_vals).sort_values("_ast", ascending=True)
+
         seen_ds: set[str] = set()
-        for _, r in sub.iterrows():
-            ds_id = str(r.get("dataset", r.get("function", suite_name)))
+        for _, r in cand.iterrows():
+            ds_id = next(
+                (str(r[k]) for k in ("law_id", "ode_id", "dataset", "function", "problem", "case") if k in r and pd.notna(r[k]) and str(r[k]).strip()),
+                suite_name,
+            )
             if ds_id in seen_ds:
                 continue
             seen_ds.add(ds_id)
             metric_txt = "-"
-            for mcol, lbl, dig in (("r2", "R²", 4), ("id_r2", "ID R²", 4), ("oos_r2", "OOS R²", 4), ("auroc", "AUC", 4), ("c_index", "C-idx", 4), ("accuracy", "Acc", 4)):
+            for mcol, lbl, dig, _thresh in metric_specs:
                 if mcol in r and pd.notna(r[mcol]) and np.isfinite(float(r[mcol])):
                     metric_txt = f"{lbl}={float(r[mcol]):.{dig}f}"
                     break

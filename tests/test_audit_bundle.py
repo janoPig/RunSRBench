@@ -77,6 +77,33 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
                 "mae": 1e-5,
                 "nmse": 1e-11,
             },
+            {
+                "suite": "pisr",
+                "algorithm": "HROCH2_1s",
+                "law_id": "law_const_fail",
+                "subset": "physics797",
+                "source_cohort": "phys",
+                "collection": "physical_978",
+                "seed": 11,
+                "n_vars": 2,
+                "fit_time_s": 0.1,
+                "r2_rank": -0.001,
+                "nmse_score": 1.001,
+                "numerical_recovery": 0,
+                "exact_numeric": 0,
+                "symbolic_exact": 0,
+                "structural_recovery": 0,
+                "joint_recovery": 0,
+                "ast_length": 1,
+                "source_expression": "y = sin(x0)",
+                "equation": "1.795473",
+                "error": "",
+                "r2": -0.0013,
+                "r2_zero": 0.0,
+                "rmse": 1.0,
+                "mae": 1.0,
+                "nmse": 1.001,
+            },
         ]
     ).to_csv(in_dir / "pisr.csv", index=False)
 
@@ -120,13 +147,19 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
 
     report_md = (out_dir / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
     assert "Tier A" in report_md
+    assert "Measured Results — **HROCH2_1s** (This Run)" in report_md
     assert "Exact Numeric (NMSE<1e-10)" in report_md
-    assert "Symbolic Exact (SymPy)" in report_md
+    assert "Structural (SymPy Exact)" in report_md
+    # Sample equations must showcase high-performing law_pass (not AST=1 failed constant law_const_fail).
+    sample_sec = report_md.split("## Sample Discovered Symbolic Equations", 1)[1]
+    assert "`law_pass`" in sample_sec
+    assert "law_const_fail" not in sample_sec
+    assert "1.795473" not in sample_sec
 
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["suites"]["pisr"]["tier"] == "A"
     assert manifest["suites"]["classic_sr"]["tier"] == "A"
-    assert manifest["suites"]["pisr"]["rows"] == 2
+    assert manifest["suites"]["pisr"]["rows"] == 3
     assert "upstream/pisr" in manifest["upstream_submodules"]
 
     audit_md = (out_dir / "audit_samples.md").read_text(encoding="utf-8")

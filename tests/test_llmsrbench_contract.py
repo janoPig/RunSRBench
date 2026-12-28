@@ -67,6 +67,19 @@ def test_llmsrbench_oracle_exact_and_proxy_sa():
     )
     assert sa3 == 1
 
+    # 4. matsci multi-parameter expanded expression (duplicate linear basis + symbolic exponent M)
+    # GT: E_0*epsilon*(-alpha_T*(T - T_0) + 1) - beta*(T - T_0) + epsilon**M*eta*(T - T_0)
+    # Expanding GT yields two epsilon terms (E_0*epsilon and E_0*alpha_T*T_0*epsilon) plus epsilon**M;
+    # a numeric SR solver combines the linear terms and fits M=3.
+    ex4, sa4 = check_llmsr_symbolic(
+        "12.4*epsilon - 0.85*T + 3.1 - 0.042*epsilon*T + 0.77*epsilon**3*T - 2.31*epsilon**3",
+        "E_0*epsilon*(-alpha_T*(T - T_0) + 1) - beta*(T - T_0) + epsilon**M*eta*(T - T_0)",
+        ["epsilon", "T"],
+        id_nmse=1e-13,
+        ood_nmse=1e-11,
+    )
+    assert sa4 == 1
+
 
 def test_llmsrbench_anti_bloat_and_dummy_reject():
     # Bloated polynomial with NMSE = 1e-14 must NEVER pass exact or SA.
@@ -75,6 +88,12 @@ def test_llmsrbench_anti_bloat_and_dummy_reject():
 
     # Compact wrong functional form (Taylor cubic for exp(x)) with tiny ID NMSE must FAIL.
     assert check_llmsr_symbolic("1 + x + 0.5*x**2 + 0.1667*x**3", "exp(x)", ["x"], id_nmse=1e-12, ood_nmse=1e-10) == (0, 0)
+
+    # Fixed numeric exponents in GT must remain strict: x**2 must NOT match x**3.
+    assert check_llmsr_symbolic("2.0*x**3", "2.0*x**2", ["x"], id_nmse=1e-12, ood_nmse=1e-12) == (0, 0)
+
+    # Symbolic exponent M in GT must NOT match a variable exponent x**y.
+    assert check_llmsr_symbolic("2.0*x**y", "c0*x**M", ["x", "y"], id_nmse=1e-12, ood_nmse=1e-12) == (0, 0)
 
     # Dummy constant must fail.
     assert check_llmsr_symbolic("0.5", "2*x + 1", ["x"], id_nmse=1.0, ood_nmse=1.0) == (0, 0)
