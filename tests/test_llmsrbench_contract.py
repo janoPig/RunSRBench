@@ -80,6 +80,49 @@ def test_llmsrbench_oracle_exact_and_proxy_sa():
     )
     assert sa4 == 1
 
+    # 5. Global positive-domain algebraic & trigonometric identities in lsr_transform
+    ex5, sa5 = check_llmsr_symbolic(
+        "-(c * sin(atan(p / (c * m_0))))",
+        "-c*p*sqrt(1/(c**2*m_0**2 + p**2))",
+        ["c", "p", "m_0"],
+        id_nmse=5.7e-15,
+        ood_nmse=float("nan"),
+        positive_vars={"c", "p", "m_0"},
+    )
+    assert ex5 == 1 and sa5 == 1
+
+    ex6, sa6 = check_llmsr_symbolic(
+        "sqrt((-square(omega_0)) + (4.0000000174 * (E_n / (m * square(x)))))",
+        "sqrt(4*E_n/m - omega_0**2*x**2)/x",
+        ["E_n", "m", "omega_0", "x"],
+        id_nmse=1.0e-14,
+        ood_nmse=float("nan"),
+        positive_vars={"E_n", "m", "omega_0", "x"},
+    )
+    assert ex6 == 1 and sa6 == 1
+
+    # Without positive_vars (signed domain where x can be negative), sqrt(a/x^2 - b) != sqrt(a - b*x^2)/x.
+    ex6_signed, sa6_signed = check_llmsr_symbolic(
+        "sqrt((-square(omega_0)) + (4.0 * (E_n / (m * square(x)))))",
+        "sqrt(4*E_n/m - omega_0**2*x**2)/x",
+        ["E_n", "m", "omega_0", "x"],
+        id_nmse=1.0e-14,
+        ood_nmse=float("nan"),
+        positive_vars=set(),
+    )
+    assert ex6_signed == 0 and sa6_signed == 0
+
+    # Strict comparability rule: collinear T=273+500*epsilon elimination in MatSci6 must NOT be credited in SA.
+    ex_col, sa_col = check_llmsr_symbolic(
+        "27455.345*epsilon - 393691.324*square(epsilon) + 1412430.781*cube(epsilon)",
+        "21.698090453033654*epsilon*(-0.05460334940892902*(T - 342.5784399345082) + 1) + epsilon*5.6497230214391285*(T - 342.5784399345082)**2",
+        ["epsilon", "T"],
+        id_nmse=1.6e-14,
+        ood_nmse=1.0e-12,
+        positive_vars={"epsilon", "T"},
+    )
+    assert ex_col == 0 and sa_col == 0
+
 
 def test_llmsrbench_anti_bloat_and_dummy_reject():
     # Bloated polynomial with NMSE = 1e-14 must NEVER pass exact or SA.

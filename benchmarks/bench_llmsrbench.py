@@ -591,6 +591,7 @@ def check_llmsr_symbolic(
     feat_names: list[str],
     id_nmse: float,
     ood_nmse: float,
+    positive_vars: set[str] | None = None,
 ) -> tuple[int, int]:
     """Return (sym_exact, sym_acc) via strict SymPy algebraic & constant-skeletonized structural verification.
 
@@ -598,7 +599,9 @@ def check_llmsr_symbolic(
       (simplify(pred - gt) == 0 or constant ratio ~ 1) under id_nmse < 1e-6.
     - sym_acc: symbolic solution rate (sym_exact, or exact constant-skeletonized SymPy AST match
       treating non-feature symbols such as beta/omega0/c0 as parameters, under id_nmse < 1e-4 and
-      consistent OOD). Does NOT credit bloated numerical approximations with wrong symbolic form.
+      consistent OOD). Does NOT credit bloated numerical approximations or collinear variable eliminations.
+    - positive_vars: optional set of feature names verified strictly > 0 across train/ID/OOD splits
+      so valid positive-domain identities (e.g. sqrt(a/x^2 - b) == sqrt(a - b*x^2)/x) simplify cleanly.
     """
     if not np.isfinite(id_nmse) or id_nmse >= 1e-4:
         return 0, 0
@@ -607,14 +610,15 @@ def check_llmsr_symbolic(
 
     gt_clean = _clean_llmsr_gt(gt_str)
     pred_clean = pred_str.strip().replace("^", "**")
+    pos_set = positive_vars or set()
 
-    # Build SymPy locals binding all non-math identifier tokens as real Symbols
+    # Build SymPy locals binding all non-math identifier tokens as real (or strictly positive) Symbols
     # (prevents collisions with SymPy built-ins such as beta, gamma, S, N, I, Q, E).
     loc = sympy_locals_for_hroch(len(feat_names))
     loc["Abs"] = sp.Abs
     loc["pi"] = sp.pi
     for i, name in enumerate(feat_names):
-        sym = sp.Symbol(name, real=True)
+        sym = sp.Symbol(name, positive=True) if name in pos_set else sp.Symbol(name, real=True)
         loc[name] = sym
         loc[f"x{i}"] = sym
     for tok in set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", gt_clean + " " + pred_clean)):
@@ -745,7 +749,20 @@ def eval_llmsr_problem(
         ood_acc_001 = np.nan
         ood_acc_0001 = np.nan
 
-    sym_exact, sym_acc = check_llmsr_symbolic(eq_str, prob["gt_equation"], feat_names, nmse_id, nmse_ood)
+    x_all = np.vstack([a for a in (X_tr, X_id, X_ood) if a is not None and len(a) > 0])
+    positive_vars = {
+        feat_names[j]
+        for j in range(n_feat)
+        if np.all(np.isfinite(x_all[:, j])) and float(np.min(x_all[:, j])) > 0.0
+    }
+    sym_exact, sym_acc = check_llmsr_symbolic(
+        eq_str,
+        prob["gt_equation"],
+        feat_names,
+        nmse_id,
+        nmse_ood,
+        positive_vars=positive_vars,
+    )
 
     return {
         "suite": "llmsrbench",
