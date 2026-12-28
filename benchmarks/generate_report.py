@@ -23,6 +23,8 @@ from benchmarks.common import fmt_num, md_table
 from benchmarks.literature_baselines import (
     CLASSIC_SR_PUBLISHED_TABLE,
     DIGEN_PUBLISHED_TABLE,
+    LLMSR_POSTPAPER_SYNTH_TABLE,
+    LLMSR_POSTPAPER_TRANSFORM_TABLE,
     LLMSR_PUBLISHED_TABLE,
     ODEBENCH_PUBLISHED_TABLE,
     OPENML_CTR23_PUBLISHED_TABLE,
@@ -857,44 +859,97 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
 
 def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     alg_name = str(df["algorithm"].iloc[0])
-    agg = (
-        df.groupby("split", as_index=False)
-        .agg(
-            problems=("dataset", "nunique"),
-            id_acc01=("id_acc_01", lambda s: 100.0 * float(np.mean(s))),
-            id_acc1e4=("id_acc_1e4", lambda s: 100.0 * float(np.mean(s))),
-            ood_acc01=("ood_acc_01", lambda s: 100.0 * float(np.mean(s))),
-            med_id_r2=("id_r2", "median"),
-            med_ood_r2=("ood_r2", "median"),
-            med_ast=("ast_length", "median"),
-        )
-        .sort_values("split")
-    )
-    rows = [
-        [
-            f"`{r['split']}`",
-            str(int(r["problems"])),
-            f"**{fmt_num(r['id_acc01'], 1)}%**",
-            f"{fmt_num(r['id_acc1e4'], 1)}%",
-            f"**{fmt_num(r['ood_acc01'], 1)}%**",
-            fmt_num(r["med_id_r2"], 4),
-            fmt_num(r["med_ood_r2"], 4),
-            fmt_num(r["med_ast"], 1),
-        ]
-        for _, r in agg.iterrows()
-    ]
 
-    plot_rows = []
-    for _, r in agg.iterrows():
-        plot_rows.append({"Split": str(r["split"]), "Metric": "ID Acc@0.1 (%)", "Accuracy (%)": float(r["id_acc01"])})
-        if np.isfinite(float(r["ood_acc01"])):
-            plot_rows.append({"Split": str(r["split"]), "Metric": "OOD Acc@0.1 (%)", "Accuracy (%)": float(r["ood_acc01"])})
+    def _pct(col: str, sub: pd.DataFrame) -> float:
+        if col not in sub.columns:
+            return float("nan")
+        s = pd.to_numeric(sub[col], errors="coerce").dropna()
+        return 100.0 * float(s.mean()) if len(s) else float("nan")
+
+    def _med(col: str, sub: pd.DataFrame) -> float:
+        if col not in sub.columns:
+            return float("nan")
+        s = pd.to_numeric(sub[col], errors="coerce").dropna()
+        return float(s.median()) if len(s) else float("nan")
+
+    def _fmt_sci(val: float) -> str:
+        if not np.isfinite(val):
+            return "-"
+        return f"{val:.2e}"
+
+    def _fmt_pct(val: float, bold: bool = False) -> str:
+        if not np.isfinite(val):
+            return "-"
+        txt = f"{val:.2f}%"
+        return f"**{txt}**" if bold else txt
+
+    split_order = [
+        "lsr_transform",
+        "lsr_synth_chem_react",
+        "lsr_synth_bio_pop_growth",
+        "lsr_synth_phys_osc",
+        "lsr_synth_matsci",
+    ]
+    present_splits = [s for s in split_order if s in set(df["split"])] + sorted(
+        s for s in df["split"].unique().tolist() if s not in split_order
+    )
+
+    def _summary_row(label: str, sub: pd.DataFrame, is_agg: bool = False) -> list[str]:
+        b = is_agg
+        sa = _pct("sym_acc", sub)
+        ex = _pct("sym_exact", sub)
+        a01 = _pct("id_acc_01", sub)
+        a001 = _pct("id_acc_001", sub)
+        a0001 = _pct("id_acc_0001", sub)
+        ood01 = _pct("ood_acc_01", sub)
+        med_id_nmse = _med("id_nmse", sub)
+        med_ood_nmse = _med("ood_nmse", sub)
+        med_id_r2 = _med("id_r2", sub)
+        med_ood_r2 = _med("ood_r2", sub)
+        med_ast = _med("ast_length", sub)
+        lbl = f"**{label}**" if is_agg else f"`{label}`"
+        return [
+            lbl,
+            str(int(sub["dataset"].nunique())),
+            _fmt_pct(sa, bold=True),
+            _fmt_pct(ex, bold=b),
+            _fmt_pct(a01, bold=True),
+            _fmt_pct(a001, bold=b),
+            _fmt_pct(a0001, bold=b),
+            _fmt_sci(med_id_nmse),
+            _fmt_pct(ood01, bold=b),
+            _fmt_sci(med_ood_nmse),
+            fmt_num(med_id_r2, 4),
+            fmt_num(med_ood_r2, 4),
+            fmt_num(med_ast, 1),
+        ]
+
+    rows: list[list[str]] = []
+    plot_rows: list[dict] = []
+    for sp_name in present_splits:
+        sub = df[df["split"] == sp_name]
+        rows.append(_summary_row(sp_name, sub, is_agg=False))
+        for metric_lbl, col in (
+            ("Symbolic Acc (SA)", "sym_acc"),
+            ("ID Acc_0.1", "id_acc_01"),
+            ("ID Acc_0.01", "id_acc_001"),
+            ("OOD Acc_0.1", "ood_acc_01"),
+        ):
+            val = _pct(col, sub)
+            if np.isfinite(val):
+                plot_rows.append({"Split": sp_name, "Metric": metric_lbl, "Rate (%)": val})
+
+    synth_sub = df[df["split"].astype(str).str.startswith("lsr_synth_")]
+    if not synth_sub.empty:
+        rows.append(_summary_row("LSR-Synth (4 domains)", synth_sub, is_agg=True))
+    rows.append(_summary_row("Overall (All splits)", df, is_agg=True))
+
     if plot_rows:
-        fig, ax = plt.subplots(figsize=(8.5, 4.2))
-        sns.barplot(data=pd.DataFrame(plot_rows), x="Split", y="Accuracy (%)", hue="Metric", ax=ax)
+        fig, ax = plt.subplots(figsize=(9.5, 4.5))
+        sns.barplot(data=pd.DataFrame(plot_rows), x="Split", y="Rate (%)", hue="Metric", ax=ax)
         ax.set_ylim(0, 105)
-        ax.set_title(f"LLM-SRBench ({alg_name}) — ID & OOD Accuracy (NMSE < 0.1)")
-        ax.tick_params(axis="x", rotation=18)
+        ax.set_title(f"LLM-SRBench ({alg_name}) — Symbolic Accuracy & Numerical Precision (Acc_tau)")
+        ax.tick_params(axis="x", rotation=16)
         _save_fig(fig, fig_dir / "llmsrbench_accuracy.png")
 
     is_synth = bool(df["dataset"].astype(str).str.startswith("synth_").any())
@@ -907,35 +962,71 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         else []
     )
 
-    tot_id = 100.0 * float(df["id_acc_01"].mean())
-    tot_ood = 100.0 * float(df["ood_acc_01"].mean())
+    tot_sa = _pct("sym_acc", df)
+    tot_id01 = _pct("id_acc_01", df)
+    tot_id001 = _pct("id_acc_001", df)
+    tot_ood01 = _pct("ood_acc_01", synth_sub if not synth_sub.empty else df)
     exec_row = [
         "LLM-SRBench (ICML'25)",
         str(int(df["dataset"].nunique())),
-        f"ID Acc@0.1={tot_id:.1f}%, OOD Acc@0.1={tot_ood:.1f}%",
-        "ID & OOD scientific laws",
+        f"SA={fmt_num(tot_sa, 1)}%, ID Acc0.1={fmt_num(tot_id01, 1)}%, Acc0.01={fmt_num(tot_id001, 1)}%, OOD Acc0.1={fmt_num(tot_ood01, 1)}%",
+        "LLM-SR / LaSR / SR-Scientist / KeplerAgent / PySR",
         fmt_num(df["ast_length"].median(), 1),
     ]
     lines = [
         f"## LLM-SRBench Scientific Equation Discovery — {cite('llmsrbench2025')} ({_bold_if_hroch(alg_name)})",
         "",
-        f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` + 4 `lsr_synth` domains: biology, chemistry, materials, physics oscillations; {cite('llmsrbench2025')}), evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** test splits (`Acc@0.1` = fraction of problems with $\\text{{NMSE}} < 0.1$). Note: `HROCH2` operates purely on numerical `(X, y)` arrays in seconds on 1 CPU thread without variable-name text prompts or LLM API calls.",
+        f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` [111] + 4 `lsr_synth` domains [128]: chemistry, biology, physics oscillators, material science; {cite('llmsrbench2025')}). Official pointwise accuracy $\\mathrm{{Acc}}_{{\\tau}} = \\mathbb{{1}}(\\max_i |(\\hat{{y}}_i - y_i)/y_i| \\le \\tau)$ is evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** splits for $\\tau \\in \\{{0.1, 0.01, 0.001\\}}$ alongside **Symbolic Accuracy (SA)** via SymPy equivalence & structural skeleton verification (`Exact` = strict SymPy difference/ratio equivalence). Note: `HROCH2` operates purely on numerical `(X, y)` arrays on 1 CPU thread without variable-name text prompts or LLM API calls.",
         *synth_warn,
         "",
         md_table(
-            ["Split", "Problems", "ID Acc@0.1", "ID Acc@1e-4", "OOD Acc@0.1", "Med ID $R^2$", "Med OOD $R^2$", "Med AST"],
+            [
+                "Split",
+                "Problems",
+                "SA (%)",
+                "Exact (%)",
+                "ID $\\text{Acc}_{0.1}$",
+                "ID $\\text{Acc}_{0.01}$",
+                "ID $\\text{Acc}_{0.001}$",
+                "Med ID NMSE",
+                "OOD $\\text{Acc}_{0.1}$",
+                "Med OOD NMSE",
+                "Med ID $R^2$",
+                "Med OOD $R^2$",
+                "Med AST",
+            ],
             rows,
-            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
         "![LLM-SRBench Accuracy](figs/llmsrbench_accuracy.png)",
         "",
-        "### Published Literature Reference on LLM-SRBench",
+        f"### Published Literature Reference — Original LLM-SRBench Paper (Table 1, {cite('llmsrbench2025')})",
+        "",
+        "> Values shown as **SA (%) / $\\text{Acc}_{0.1}$ (%)** per domain directly from Table 1 of Shojaee et al. (ICML 2025 Oral).",
         "",
         md_table(
-            ["Published Method", "Overall Symbolic Acc", "Key Behavior Reported in Paper", "Compute / API Budget", "Reference"],
+            ["Published Method", "LSR-Transform", "Chemistry", "Biology", "Physics", "Material Science", "Reference"],
             LLMSR_PUBLISHED_TABLE,
-            ["---", "---:", "---", "---", "---"],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---"],
+        ),
+        "",
+        f"### Post-Paper Literature Reference (2025–2026) — `LSR-Synth` (Tables 4 & 5 of {cite('srscientist2025')})",
+        "",
+        "> Direct comparison of both **non-LLM classical SR baselines** (`PySR`, `uDSR`, `NeSymReS`, `E2E`, `DSR`, `GPLearn`) and **2025–2026 agentic LLM systems** (`SR-Scientist`, `LLM-SR`, `LaSR`) across all 4 `LSR-Synth` domains (128 problems).",
+        "",
+        md_table(
+            ["Published Method", "Overall $\\text{Acc}_{0.01}$", "Overall $\\text{Acc}_{0.001}$", "MatSci / Chem / Bio / Phys ($\\text{Acc}_{0.01}$)", "SA (%)", "Reference"],
+            LLMSR_POSTPAPER_SYNTH_TABLE,
+            ["---", "---:", "---:", "---:", "---:", "---"],
+        ),
+        "",
+        f"### Post-Paper Literature Reference (2025–2026) — `LSR-Transform` ({cite('kepleragent2026')}, {cite('drsr2025')})",
+        "",
+        md_table(
+            ["Published Method", "LSR-Transform SA (%)", "NMSE", "Reported Runtime / Tokens", "Reference"],
+            LLMSR_POSTPAPER_TRANSFORM_TABLE,
+            ["---", "---:", "---:", "---", "---"],
         ),
         "",
     ]
@@ -1341,7 +1432,7 @@ def main() -> int:
         "pisr": ["pisr2026", "pysr2023"],
         "odebench": ["odebench2024", "pysr2023"],
         "srsd": ["srsd2024", "pysr2023", "udsr2022", "dsr2021"],
-        "llmsrbench": ["llmsrbench2025", "pysr2023"],
+        "llmsrbench": ["llmsrbench2025", "lasr2024", "sga2024", "drsr2025", "srscientist2025", "kepleragent2026", "pysr2023", "udsr2022"],
         "apo": ["apo2025", "srbench2021"],
         "classic_sr": ["dsr2021", "nggp2021", "udsr2022"],
         "gecco": ["gecco2022", "gecco_zenodo"],

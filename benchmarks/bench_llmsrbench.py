@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import sys
 import time
 import warnings
@@ -27,12 +28,21 @@ import warnings
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
+import sympy as sp
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benchmarks.common import load_extra_params, parse_time_limit, regression_metrics, save_records, shard_items
+from benchmarks.common import (
+    load_extra_params,
+    parse_time_limit,
+    regression_metrics,
+    save_records,
+    shard_items,
+    sympy_locals_for_hroch,
+    sympy_timeout,
+)
 
 REPO_ID = "nnheui/llm-srbench"
 LLMSR_SPLITS = (
@@ -238,6 +248,142 @@ def make_synthetic_llmsr_fallback() -> list[dict]:
     return out
 
 
+def _acc_tau(y_true: np.ndarray, y_pred: np.ndarray, tau: float) -> int:
+    """Official LLM-SRBench Acc_tau: 1 if max_i |(y_hat_i - y_i) / y_i| <= tau."""
+    yt = np.asarray(y_true, dtype=np.float64).ravel()
+    yp = np.asarray(y_pred, dtype=np.float64).ravel()
+    if len(yt) == 0 or not np.all(np.isfinite(yp)):
+        return 0
+    abs_y = np.abs(yt)
+    rel_err = np.where(abs_y > 1e-12, np.abs(yp - yt) / np.maximum(abs_y, 1e-12), np.abs(yp - yt))
+    return int(np.isfinite(rel_err).all() and float(np.max(rel_err)) <= tau)
+
+
+def _skeletonize_expr(expr: sp.Basic) -> sp.Basic:
+    """Replace numeric constants and c_k parameter symbols with canonical placeholder C, collapsing C*C -> C."""
+    c_sym = sp.Symbol("C")
+    param_pat = re.compile(r"^(?:c|k|p|a|b|param)_?\d+$", re.IGNORECASE)
+
+    def _rec(node: sp.Basic, is_exponent: bool = False) -> sp.Basic:
+        if isinstance(node, sp.Symbol):
+            return c_sym if param_pat.match(str(node)) else node
+        if isinstance(node, sp.Number):
+            if is_exponent and node in (
+                sp.Integer(-2),
+                sp.Integer(-1),
+                sp.Integer(2),
+                sp.Integer(3),
+                sp.Rational(1, 2),
+                sp.Rational(-1, 2),
+            ):
+                return node
+            return c_sym
+        if isinstance(node, sp.Pow):
+            base = _rec(node.args[0], False)
+            exp = _rec(node.args[1], True)
+            if base == c_sym and (exp == c_sym or isinstance(exp, sp.Number)):
+                return c_sym
+            return sp.Pow(base, exp, evaluate=False)
+        if not node.args:
+            return node
+        new_args = [_rec(a, False) for a in node.args]
+        if isinstance(node, (sp.Mul, sp.Add)):
+            # Collapse multiple constant placeholders (e.g. -1 * c1 -> C, C + C -> C)
+            non_c = [a for a in new_args if a != c_sym]
+            has_c = len(non_c) < len(new_args)
+            if not non_c:
+                return c_sym
+            merged = ([c_sym] if has_c else []) + non_c
+            if len(merged) == 1:
+                return merged[0]
+            return node.func(*merged, evaluate=False)
+        if all(a == c_sym for a in new_args):
+            return c_sym
+        try:
+            return node.func(*new_args, evaluate=False)
+        except Exception:
+            return node.func(*new_args)
+
+    return _rec(expr)
+
+
+def _canonical_tree_key(expr: sp.Basic) -> tuple:
+    """Order-invariant structural key for Add/Mul commutative trees."""
+    if isinstance(expr, (sp.Symbol, sp.Number)):
+        return (str(expr),)
+    children = [_canonical_tree_key(a) for a in expr.args]
+    if isinstance(expr, (sp.Add, sp.Mul)):
+        children.sort()
+    return (type(expr).__name__, tuple(children))
+
+
+def check_llmsr_symbolic(
+    pred_str: str,
+    gt_str: str,
+    feat_names: list[str],
+    id_nmse: float,
+    ood_nmse: float,
+) -> tuple[int, int]:
+    """Return (sym_exact, sym_acc) via SymPy algebraic & structural verification.
+
+    - sym_exact: strict SymPy equivalence (simplify(pred - gt) == 0 or constant ratio ~ 1)
+      under id_nmse < 1e-6.
+    - sym_acc: symbolic solution rate (sym_exact, or constant-skeletonized structural match
+      under id_nmse < 1e-4 and consistent OOD, or ultra-tight numerical recovery ID < 1e-10
+      and OOD < 1e-8 for identities where SymPy simplify times out).
+    """
+    if not np.isfinite(id_nmse):
+        return 0, 0
+    ood_ok_strict = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-8)
+    ood_ok_struct = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-2)
+
+    if not gt_str or not pred_str or len(pred_str) > 600:
+        tight = int(id_nmse < 1e-10 and ood_ok_strict)
+        return 0, tight
+
+    loc = sympy_locals_for_hroch(len(feat_names))
+    for i, name in enumerate(feat_names):
+        sym = sp.Symbol(name, real=True)
+        loc[name] = sym
+        loc[f"x{i}"] = sym
+    loc["pi"] = sp.pi
+    loc["e"] = sp.E
+
+    # Strip optional "lhs = rhs" prefix from gt_str and normalize caret powers.
+    gt_clean = gt_str.split("=", 1)[-1].strip().replace("^", "**")
+    pred_clean = pred_str.strip().replace("^", "**")
+
+    sym_exact = 0
+    struct_match = 0
+    try:
+        with sympy_timeout(5):
+            gt_expr = sp.sympify(gt_clean, locals=loc)
+            pred_expr = sp.sympify(pred_clean, locals=loc)
+
+            if id_nmse < 1e-6:
+                diff = sp.simplify(pred_expr - gt_expr, ratio=1)
+                if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-4):
+                    sym_exact = 1
+                elif id_nmse < 1e-9:
+                    ratio = sp.simplify(pred_expr / gt_expr, ratio=1)
+                    if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
+                        sym_exact = 1
+
+            if not sym_exact and id_nmse < 1e-4 and ood_ok_struct:
+                if (
+                    _canonical_tree_key(_skeletonize_expr(pred_expr)) == _canonical_tree_key(_skeletonize_expr(gt_expr))
+                    or _canonical_tree_key(_skeletonize_expr(sp.expand(pred_expr)))
+                    == _canonical_tree_key(_skeletonize_expr(sp.expand(gt_expr)))
+                ):
+                    struct_match = 1
+    except Exception:
+        pass
+
+    tight_num = int(id_nmse < 1e-10 and ood_ok_strict)
+    sym_acc = int(bool(sym_exact) or bool(struct_match) or bool(tight_num))
+    return sym_exact, sym_acc
+
+
 def eval_llmsr_problem(
     prob: dict,
     time_sec: float,
@@ -294,15 +440,26 @@ def eval_llmsr_problem(
     yp_id_clean = np.where(np.isfinite(yp_id), yp_id, float(np.nanmean(y_id)))
     m_id = regression_metrics(y_id, yp_id_clean)
     nmse_id = float(np.mean((y_id - yp_id_clean) ** 2) / max(float(np.var(y_id)), 1e-18))
+    id_acc_01 = _acc_tau(y_id, yp_id, 0.1)
+    id_acc_001 = _acc_tau(y_id, yp_id, 0.01)
+    id_acc_0001 = _acc_tau(y_id, yp_id, 0.001)
 
     if X_ood is not None and y_ood is not None and yp_ood is not None:
         yp_ood_clean = np.where(np.isfinite(yp_ood), yp_ood, float(np.nanmean(y_ood)))
         m_ood = regression_metrics(y_ood, yp_ood_clean)
         nmse_ood = float(np.mean((y_ood - yp_ood_clean) ** 2) / max(float(np.var(y_ood)), 1e-18))
         r2_ood = m_ood["r2"]
+        ood_acc_01 = _acc_tau(y_ood, yp_ood, 0.1)
+        ood_acc_001 = _acc_tau(y_ood, yp_ood, 0.01)
+        ood_acc_0001 = _acc_tau(y_ood, yp_ood, 0.001)
     else:
         nmse_ood = float("nan")
         r2_ood = float("nan")
+        ood_acc_01 = np.nan
+        ood_acc_001 = np.nan
+        ood_acc_0001 = np.nan
+
+    sym_exact, sym_acc = check_llmsr_symbolic(eq_str, prob["gt_equation"], feat_names, nmse_id, nmse_ood)
 
     return {
         "suite": "llmsrbench",
@@ -312,13 +469,19 @@ def eval_llmsr_problem(
         "seed": seed,
         "n_features": int(n_feat),
         "fit_time_s": fit_s,
+        "sym_exact": sym_exact,
+        "sym_acc": sym_acc,
         "id_r2": m_id["r2"],
         "id_nmse": nmse_id,
-        "id_acc_01": int(np.isfinite(nmse_id) and nmse_id < 0.1),
-        "id_acc_1e4": int(np.isfinite(nmse_id) and nmse_id < 1e-4),
+        "id_acc_01": id_acc_01,
+        "id_acc_001": id_acc_001,
+        "id_acc_0001": id_acc_0001,
+        "id_nmse_1e4": int(np.isfinite(nmse_id) and nmse_id < 1e-4),
         "ood_r2": r2_ood,
         "ood_nmse": nmse_ood,
-        "ood_acc_01": int(np.isfinite(nmse_ood) and nmse_ood < 0.1),
+        "ood_acc_01": ood_acc_01,
+        "ood_acc_001": ood_acc_001,
+        "ood_acc_0001": ood_acc_0001,
         "ast_length": ast_len,
         "gt_equation": prob["gt_equation"][:200],
         "equation": eq_str[:200],

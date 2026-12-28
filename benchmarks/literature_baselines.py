@@ -109,6 +109,51 @@ CITATIONS: dict[str, Citation] = {
         venue="ICML 2025 Oral (arXiv:2504.10415)",
         url="https://arxiv.org/abs/2504.10415",
     ),
+    "lasr2024": Citation(
+        key="lasr2024",
+        short="Grayeli et al., NeurIPS 2024",
+        authors="A. Grayeli, A. Sehgal, O. Costilla-Reyes, M. Cranmer, S. Chaudhuri",
+        year=2024,
+        title="Symbolic Regression with a Learned Concept Library (LaSR)",
+        venue="NeurIPS 2024",
+        url="https://arxiv.org/abs/2409.09359",
+    ),
+    "sga2024": Citation(
+        key="sga2024",
+        short="Ma et al., ICML 2024",
+        authors="P. Ma, T.-H. Wang, M. Guo, Z. Sun, J. B. Tenenbaum, D. Rus, C. Gan, W. Matusik",
+        year=2024,
+        title="LLM and Simulation as Bilevel Optimizers: A New Paradigm to Advance Physical Scientific Discovery (SGA)",
+        venue="ICML 2024",
+        url="https://arxiv.org/abs/2405.09783",
+    ),
+    "drsr2025": Citation(
+        key="drsr2025",
+        short="Wang et al., 2025 (DrSR)",
+        authors="R. Wang, B. Wang, K. Li, Y. Zhang, J. Cheng",
+        year=2025,
+        title="DrSR: LLM based Scientific Equation Discovery with Dual Reasoning from Data and Experience",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2506.04282",
+    ),
+    "srscientist2025": Citation(
+        key="srscientist2025",
+        short="Xia et al., ICLR 2026 (SR-Scientist)",
+        authors="S. Xia, Y. Sun, P. Liu",
+        year=2025,
+        title="SR-Scientist: Scientific Equation Discovery With Agentic AI",
+        venue="ICLR 2026 (arXiv:2510.11661)",
+        url="https://arxiv.org/abs/2510.11661",
+    ),
+    "kepleragent2026": Citation(
+        key="kepleragent2026",
+        short="Yang et al., 2026 (KeplerAgent)",
+        authors="J. Yang, O. Venkatachalam, M. Kianezhad, S. Vadgama, R. Yu",
+        year=2026,
+        title="Think like a Scientist: Physics-guided LLM Agent for Equation Discovery",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2602.12259",
+    ),
     "dsr2021": Citation(
         key="dsr2021",
         short="Petersen et al., ICLR 2021",
@@ -348,10 +393,39 @@ CLASSIC_SR_PUBLISHED_TABLE: list[list[str]] = [
     ["**DSR** (Risk-seeking policy gradient)", "83.6%", "30.4%", "2M expressions", cite("dsr2021")],
 ]
 
+# Exact Table 1 numbers from Shojaee et al. (ICML 2025 Oral, arXiv:2504.10415v2):
+# Format per domain: SA (%) / Acc_0.1 (%)
 LLMSR_PUBLISHED_TABLE: list[list[str]] = [
-    ["**LLM-SR** (GPT-4o-mini + scipy BFGS)", "~31.5% SymAcc", "Lead SymAcc on LSR-Transform & LSR-Synth", "1,000-2,500 LLM calls/eq", cite("llmsrbench2025")],
-    ["**LaSR** (LLM concept library + PySR)", "~25-30% SymAcc", "Lead numerical Acc@0.1 on LSR-Transform", "LLM calls + PySR islands", cite("llmsrbench2025")],
-    ["**PySR** (pure data-driven, no text prompt)", "<10% SymAcc", "Competitive ID Acc@0.1, lower OOD without domain text", "Multi-core Julia EA", cite("llmsrbench2025") + ", " + cite("pysr2023")],
+    ["**LLM-SR** (GPT-4o-mini)", "31.53% / 39.64%", "11.11% / 52.77%", "16.66% / 29.16%", "9.91% / 36.36%", "20.24% / 88.28%", cite("llmsrbench2025")],
+    ["**LLM-SR** (Llama-3.1-8B)", "30.63% / 38.55%", "8.33% / 66.66%", "25.30% / 58.33%", "6.97% / 34.09%", "4.10% / 88.12%", cite("llmsrbench2025")],
+    ["**LaSR** (GPT-4o-mini)", "6.31% / 50.45%", "2.77% / 38.92%", "8.33% / 20.83%", "9.91% / 31.81%", "28.12% / 72.04%", cite("llmsrbench2025") + ", " + cite("lasr2024")],
+    ["**LaSR** (GPT-3.5-turbo)", "12.61% / 47.74%", "0.00% / 38.89%", "0.00% / 16.66%", "6.81% / 22.71%", "20.66% / 64.09%", cite("llmsrbench2025") + ", " + cite("lasr2024")],
+    ["**SGA** (GPT-4o-mini)", "9.91% / 8.11%", "0.00% / 16.66%", "4.16% / 12.51%", "4.54% / 9.09%", "0.00% / 36.11%", cite("llmsrbench2025") + ", " + cite("sga2024")],
+    ["**Direct Prompt** (GPT-4o-mini)", "7.21% / 6.31%", "0.00% / 13.88%", "0.00% / 4.16%", "4.54% / 9.09%", "0.00% / 0.00%", cite("llmsrbench2025")],
+]
+
+# Post-paper 2025-2026 evaluations on LSR-Synth (SR-Scientist, ICLR 2026, arXiv:2510.11661 Tables 4 & 5):
+# Columns: Method, Overall Acc_0.01, Overall Acc_0.001, MatSci / Chem / Bio / Phys Acc_0.01, SA (%), Reference
+LLMSR_POSTPAPER_SYNTH_TABLE: list[list[str]] = [
+    ["**SR-Scientist** (GPT-OSS-120B)", "63.57%", "49.35%", "74.7 / 81.5 / 66.7 / 40.9%", "7.00%", cite("srscientist2025")],
+    ["**SR-Scientist** (Qwen3-Coder-480B)", "49.09%", "24.55%", "86.7 / 40.7 / 50.0 / 34.1%", "7.00%", cite("srscientist2025")],
+    ["**SR-Scientist** (GLM-4.5-Air)", "48.32%", "25.06%", "81.3 / 45.4 / 40.3 / 36.4%", "7.75%", cite("srscientist2025")],
+    ["**LLM-SR** (Qwen3-Coder-480B)", "41.08%", "18.09%", "80.0 / 36.1 / 30.6 / 28.8%", "5.43%", cite("srscientist2025")],
+    ["**SR-Scientist + RL** (Qwen3-Coder-30B)", "40.92%", "20.69%", "85.3 / 37.4 / 29.2 / 25.0%", "-", cite("srscientist2025")],
+    ["**PySR** (Classical SR, no LLM)", "29.46%", "14.47%", "53.3 / 25.9 / 16.7 / 25.8%", "4.65%", cite("srscientist2025") + ", " + cite("pysr2023")],
+    ["**uDSR** (Neural+GP, no LLM)", "29.46%", "12.40%", "36.0 / 50.0 / 29.2 / 9.1%", "0.77%", cite("srscientist2025") + ", " + cite("udsr2022")],
+    ["**LaSR** (GPT-OSS-120B)", "16.02%", "10.08%", "20.0 / 18.5 / 9.7 / 15.2%", "-", cite("srscientist2025")],
+    ["**NeSymReS** (Transformer, no LLM)", "3.10%", "0.78%", "8.0 / 2.8 / 4.2 / 0.0%", "-", cite("srscientist2025")],
+    ["**E2E / DSR / GPLearn** (no LLM)", "0.00-0.26%", "0.00%", "<=1.3% across all 4 domains", "-", cite("srscientist2025")],
+]
+
+# Post-paper 2025-2026 evaluations on LSR-Transform (KeplerAgent, arXiv:2602.12259 Table 1) & DrSR (arXiv:2506.04282):
+LLMSR_POSTPAPER_TRANSFORM_TABLE: list[list[str]] = [
+    ["**KeplerAgent @3** (Physics-guided LLM + PySR)", "42.34%", "1.21", "698 s (125k tok)", cite("kepleragent2026")],
+    ["**PySR** (Classical SR, multi-core)", "37.84%", "2.82", "2,440 s (0 tok)", cite("kepleragent2026") + ", " + cite("pysr2023")],
+    ["**KeplerAgent @1** (Physics-guided LLM + PySR)", "35.14%", "1.50", "238 s (42k tok)", cite("kepleragent2026")],
+    ["**LLM-SR** (GPT-4o-mini)", "31.53%", "0.09", "2,118 s (209k tok)", cite("llmsrbench2025") + ", " + cite("kepleragent2026")],
+    ["**DrSR** (Dual Reasoning, Llama-3.1; subset)", "-", "6e-4 (LSR-Tr2)", "LLM dual-reasoning loop", cite("drsr2025")],
 ]
 
 SRBENCH_MODERN_CONTEXT_TABLE: list[list[str]] = [
