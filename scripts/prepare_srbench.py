@@ -179,23 +179,32 @@ def patch_analyze_local_runner(srbench_dir: pathlib.Path) -> None:
 
 
 def patch_assess_alarm_cleanup(srbench_dir: pathlib.Path) -> None:
-    """Cancel SIGALRM after SymPy try/except in assess_symbolic_model.py so save() is never interrupted."""
+    """Cancel SIGALRM in a finally block in assess_symbolic_model.py so save/shutdown never dies with Alarm clock."""
     path = srbench_dir / "experiment" / "assess_symbolic_model.py"
     if not path.exists():
         return
     text = path.read_text(encoding="utf-8")
+    if "signal.alarm(0)" in text:
+        return
     old = (
+        "        if 'symbolic_fraction_is_constant' not in r.keys():\n"
+        "            r['symbolic_fraction_is_constant'] = False\n"
+        "\n"
         "    print(json.dumps(r, indent=4))\n"
         "\n"
         "    save(r, json_file)\n"
     )
     new = (
-        "    signal.alarm(0)\n"
+        "        if 'symbolic_fraction_is_constant' not in r.keys():\n"
+        "            r['symbolic_fraction_is_constant'] = False\n"
+        "    finally:\n"
+        "        signal.alarm(0)\n"
+        "\n"
         "    print(json.dumps(r, indent=4))\n"
         "\n"
         "    save(r, json_file)\n"
     )
-    if old in text and "signal.alarm(0)" not in text:
+    if old in text:
         text = text.replace(old, new, 1)
         path.write_text(text, encoding="utf-8")
         print(f"Patched SIGALRM cleanup in {path}")

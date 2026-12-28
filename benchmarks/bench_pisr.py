@@ -156,21 +156,23 @@ def _check_pisr_structural(
             pred_expr = _round_sympy_floats(sp.sympify(pred_str, locals=hroch_loc))
             if const_subs:
                 pred_expr = pred_expr.subs(const_subs)
-            for ref_txt in ref_variants[:3]:
-                try:
-                    ref_expr = _round_sympy_floats(sp.sympify(ref_txt, locals=sym_map))
-                    if const_subs:
-                        ref_expr = ref_expr.subs(const_subs)
-                    if tgt_sym in ref_expr.free_symbols:
-                        residual = sp.simplify(_round_sympy_floats(ref_expr.subs(tgt_sym, pred_expr)), ratio=1)
-                    else:
-                        residual = sp.simplify(_round_sympy_floats(pred_expr - ref_expr), ratio=1)
-                    if residual == 0 or (residual.is_number and abs(complex(residual)) < 1e-4):
-                        return True, True
-                except Exception:
-                    continue
     except Exception:
-        pass
+        return False, bool(nmse_score < 1e-10)
+
+    for ref_txt in ref_variants[:3]:
+        try:
+            with sympy_timeout(5):
+                ref_expr = _round_sympy_floats(sp.sympify(ref_txt, locals=sym_map))
+                if const_subs:
+                    ref_expr = ref_expr.subs(const_subs)
+                if tgt_sym in ref_expr.free_symbols:
+                    residual = sp.simplify(_round_sympy_floats(ref_expr.subs(tgt_sym, pred_expr)), ratio=1)
+                else:
+                    residual = sp.simplify(_round_sympy_floats(pred_expr - ref_expr), ratio=1)
+                if residual == 0 or (residual.is_number and abs(complex(residual)) < 1e-4):
+                    return True, True
+        except Exception:
+            continue
     return False, bool(nmse_score < 1e-10)
 
 
@@ -229,9 +231,9 @@ def eval_pisr_task(
                 best_idx = None
                 best_rank_mse = float("inf")
                 front = getattr(reg, "pareto_front_", []) or []
-                for idx, m_obj in enumerate(front):
+                for idx, _m_obj in enumerate(front):
                     try:
-                        pr = np.asarray(m_obj.predict(X_rank), dtype=np.float64).ravel()
+                        pr = np.asarray(reg.predict(X_rank, model_index=idx), dtype=np.float64).ravel()
                         if pr.shape == y_rank.shape and np.all(np.isfinite(pr)):
                             mse = float(np.mean((y_rank - pr) ** 2))
                             if mse < best_rank_mse:
@@ -242,7 +244,7 @@ def eval_pisr_task(
 
                 if best_idx is not None:
                     chosen = front[best_idx]
-                    yp_score = np.asarray(chosen.predict(X_score), dtype=np.float64).ravel()
+                    yp_score = np.asarray(reg.predict(X_score, model_index=best_idx), dtype=np.float64).ravel()
                     sexpr = chosen.format_equation(predictors)
                     ast_len = int(chosen.ast_length)
                     var_rank = float(np.var(y_rank))
