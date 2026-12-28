@@ -259,24 +259,110 @@ def _acc_tau(y_true: np.ndarray, y_pred: np.ndarray, tau: float) -> int:
     return int(np.isfinite(rel_err).all() and float(np.max(rel_err)) <= tau)
 
 
-def _skeletonize_expr(expr: sp.Basic) -> sp.Basic:
-    """Replace numeric constants and c_k parameter symbols with canonical placeholder C, collapsing C*C -> C."""
+_MATH_FUNC_NAMES = frozenset(
+    {
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "arcsin",
+        "arccos",
+        "arctan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "exp",
+        "log",
+        "ln",
+        "log10",
+        "log2",
+        "sqrt",
+        "cbrt",
+        "abs",
+        "Abs",
+        "square",
+        "cube",
+        "pow",
+        "powabs",
+        "min",
+        "max",
+        "floor",
+        "ceil",
+        "sigmoid",
+        "gauss",
+        "softplus",
+        "inv",
+        "minv",
+        "aq",
+        "pdiv",
+        "plog",
+        "psqrt",
+        "sq",
+        "sq2",
+    }
+)
+
+
+def _clean_llmsr_gt(gt_str: str) -> str:
+    """Normalize nnheui/llm-srbench GT expression syntax for SymPy parsing."""
+    s = gt_str.split("=", 1)[-1].strip().replace("^", "**")
+
+    # Strip "(t)" from time-dependent state variables like P(t), A(t), x(t), v(t),
+    # while preserving real math calls like sin(t), cos(t), exp(t).
+    def _strip_t(match: re.Match) -> str:
+        name = match.group(1)
+        return match.group(0) if name in _MATH_FUNC_NAMES else name
+
+    s = re.sub(r"\b([A-Za-z][A-Za-z0-9_]*)\(t\)", _strip_t, s)
+    # Strip parameter tags glued to numeric literals in chem_react (e.g. 0.911238_s -> 0.911238).
+    s = re.sub(r"(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)_[A-Za-z0-9]+\b", r"\1", s)
+    return s
+
+
+def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
+    """Round floating-point constants to `sig_digits` significant digits (snapping near-integers)."""
+    repl: dict[sp.Basic, sp.Basic] = {}
+    for atom in sp.preorder_traversal(expr):
+        if isinstance(atom, sp.Float):
+            val = float(atom)
+            if not np.isfinite(val):
+                continue
+            if abs(val) < 1e-12:
+                repl[atom] = sp.Integer(0)
+                continue
+            nearest = round(val)
+            if abs(val - nearest) <= 1e-4 * max(1.0, abs(nearest)):
+                repl[atom] = sp.Integer(int(nearest))
+            else:
+                repl[atom] = sp.Float(f"{val:.{sig_digits}g}", sig_digits)
+    return expr.xreplace(repl) if repl else expr
+
+
+def _skeletonize_expr(expr: sp.Basic, var_names: set[str]) -> sp.Basic:
+    """Replace numeric constants and non-feature parameter symbols (e.g. beta, omega0, c0) with C."""
     c_sym = sp.Symbol("C")
-    param_pat = re.compile(r"^(?:c|k|p|a|b|param)_?\d+$", re.IGNORECASE)
+    known_exps = (
+        (-2.0, sp.Integer(-2)),
+        (-1.0, sp.Integer(-1)),
+        (2.0, sp.Integer(2)),
+        (3.0, sp.Integer(3)),
+        (0.5, sp.Rational(1, 2)),
+        (-0.5, sp.Rational(-1, 2)),
+        (1.0 / 3.0, sp.Rational(1, 3)),
+        (-1.0 / 3.0, sp.Rational(-1, 3)),
+    )
 
     def _rec(node: sp.Basic, is_exponent: bool = False) -> sp.Basic:
         if isinstance(node, sp.Symbol):
-            return c_sym if param_pat.match(str(node)) else node
-        if isinstance(node, sp.Number):
-            if is_exponent and node in (
-                sp.Integer(-2),
-                sp.Integer(-1),
-                sp.Integer(2),
-                sp.Integer(3),
-                sp.Rational(1, 2),
-                sp.Rational(-1, 2),
-            ):
-                return node
+            return node if str(node) in var_names else c_sym
+        if isinstance(node, sp.Number) or node is sp.pi or node is sp.E:
+            if is_exponent and isinstance(node, sp.Number):
+                fval = float(node)
+                for target, sym_val in known_exps:
+                    if abs(fval - target) < 1e-3:
+                        return sym_val
             return c_sym
         if isinstance(node, sp.Pow):
             base = _rec(node.args[0], False)
@@ -288,7 +374,6 @@ def _skeletonize_expr(expr: sp.Basic) -> sp.Basic:
             return node
         new_args = [_rec(a, False) for a in node.args]
         if isinstance(node, (sp.Mul, sp.Add)):
-            # Collapse multiple constant placeholders (e.g. -1 * c1 -> C, C + C -> C)
             non_c = [a for a in new_args if a != c_sym]
             has_c = len(non_c) < len(new_args)
             if not non_c:
@@ -324,63 +409,72 @@ def check_llmsr_symbolic(
     id_nmse: float,
     ood_nmse: float,
 ) -> tuple[int, int]:
-    """Return (sym_exact, sym_acc) via SymPy algebraic & structural verification.
+    """Return (sym_exact, sym_acc) via strict SymPy algebraic & constant-skeletonized structural verification.
 
-    - sym_exact: strict SymPy equivalence (simplify(pred - gt) == 0 or constant ratio ~ 1)
-      under id_nmse < 1e-6.
-    - sym_acc: symbolic solution rate (sym_exact, or constant-skeletonized structural match
-      under id_nmse < 1e-4 and consistent OOD, or ultra-tight numerical recovery ID < 1e-10
-      and OOD < 1e-8 for identities where SymPy simplify times out).
+    - sym_exact: strict SymPy equivalence after rounding floating-point constants to 4 sig digits
+      (simplify(pred - gt) == 0 or constant ratio ~ 1) under id_nmse < 1e-6.
+    - sym_acc: symbolic solution rate (sym_exact, or exact constant-skeletonized SymPy AST match
+      treating non-feature symbols such as beta/omega0/c0 as parameters, under id_nmse < 1e-4 and
+      consistent OOD). Does NOT credit bloated numerical approximations with wrong symbolic form.
     """
-    if not np.isfinite(id_nmse):
+    if not np.isfinite(id_nmse) or id_nmse >= 1e-4:
         return 0, 0
-    ood_ok_strict = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-8)
-    ood_ok_struct = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-2)
+    if not gt_str or not pred_str or len(pred_str) > 500:
+        return 0, 0
 
-    if not gt_str or not pred_str or len(pred_str) > 600:
-        tight = int(id_nmse < 1e-10 and ood_ok_strict)
-        return 0, tight
+    gt_clean = _clean_llmsr_gt(gt_str)
+    pred_clean = pred_str.strip().replace("^", "**")
 
+    # Build SymPy locals binding all non-math identifier tokens as real Symbols
+    # (prevents collisions with SymPy built-ins such as beta, gamma, S, N, I, Q, E).
     loc = sympy_locals_for_hroch(len(feat_names))
+    loc["Abs"] = sp.Abs
+    loc["pi"] = sp.pi
     for i, name in enumerate(feat_names):
         sym = sp.Symbol(name, real=True)
         loc[name] = sym
         loc[f"x{i}"] = sym
-    loc["pi"] = sp.pi
-    loc["e"] = sp.E
+    for tok in set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", gt_clean + " " + pred_clean)):
+        if tok not in _MATH_FUNC_NAMES and tok != "pi" and tok not in loc:
+            loc[tok] = sp.Symbol(tok, real=True)
 
-    # Strip optional "lhs = rhs" prefix from gt_str and normalize caret powers.
-    gt_clean = gt_str.split("=", 1)[-1].strip().replace("^", "**")
-    pred_clean = pred_str.strip().replace("^", "**")
-
+    var_names = set(feat_names)
     sym_exact = 0
     struct_match = 0
     try:
         with sympy_timeout(5):
             gt_expr = sp.sympify(gt_clean, locals=loc)
             pred_expr = sp.sympify(pred_clean, locals=loc)
+            if sp.count_ops(pred_expr) > 60:
+                return 0, 0
 
             if id_nmse < 1e-6:
-                diff = sp.simplify(pred_expr - gt_expr, ratio=1)
+                gt_num = _round_sympy_floats(gt_expr.evalf(6), sig_digits=4)
+                pr_num = _round_sympy_floats(pred_expr.evalf(6), sig_digits=4)
+                diff = sp.simplify(pr_num - gt_num, ratio=1)
                 if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-4):
                     sym_exact = 1
                 elif id_nmse < 1e-9:
-                    ratio = sp.simplify(pred_expr / gt_expr, ratio=1)
+                    ratio = sp.simplify(pr_num / gt_num, ratio=1)
                     if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
                         sym_exact = 1
 
-            if not sym_exact and id_nmse < 1e-4 and ood_ok_struct:
-                if (
-                    _canonical_tree_key(_skeletonize_expr(pred_expr)) == _canonical_tree_key(_skeletonize_expr(gt_expr))
-                    or _canonical_tree_key(_skeletonize_expr(sp.expand(pred_expr)))
-                    == _canonical_tree_key(_skeletonize_expr(sp.expand(gt_expr)))
+            ood_ok_struct = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-2)
+            if not sym_exact and ood_ok_struct:
+                for g_cand, p_cand in (
+                    (gt_expr, pred_expr),
+                    (sp.expand(gt_expr), sp.expand(pred_expr)),
+                    (sp.cancel(gt_expr), sp.cancel(pred_expr)),
                 ):
-                    struct_match = 1
+                    if _canonical_tree_key(_skeletonize_expr(p_cand, var_names)) == _canonical_tree_key(
+                        _skeletonize_expr(g_cand, var_names)
+                    ):
+                        struct_match = 1
+                        break
     except Exception:
         pass
 
-    tight_num = int(id_nmse < 1e-10 and ood_ok_strict)
-    sym_acc = int(bool(sym_exact) or bool(struct_match) or bool(tight_num))
+    sym_acc = int(bool(sym_exact) or bool(struct_match))
     return sym_exact, sym_acc
 
 
