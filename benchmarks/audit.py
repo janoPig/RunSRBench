@@ -256,6 +256,9 @@ def collect_provenance(
 ) -> dict[str, Any]:
     """Build a JSON-serializable provenance and integrity manifest for a benchmark report."""
     hroch2_ver = ""
+    _inrun_baselines = frozenset(
+        {"logreg", "ridgecv", "ridge", "randomforest", "histgb", "decisiontree", "sindy_poly3", "spearman", "mutualinfo", "pearson"}
+    )
     try:
         import hroch2
 
@@ -263,8 +266,8 @@ def collect_provenance(
         native_v = f" (native {native_fn()})" if callable(native_fn) else ""
         hroch2_ver = f"{getattr(hroch2, '__version__', 'installed')}{native_v}"
     except Exception:
-        # In CI, the report job restores the public venv without installing hroch2;
-        # surface the evaluated HROCH2 label(s) from shard CSVs instead of a misleading 'not-installed'.
+        # In CI, the report job restores the public venv without installing the target regressor;
+        # surface the evaluated target algorithm label(s) from shard CSVs dynamically.
         alg_names: set[str] = set()
         for df in suites.values():
             if "hroch2_version" in df.columns:
@@ -274,7 +277,7 @@ def collect_provenance(
                     break
             if "algorithm" in df.columns:
                 for a in df["algorithm"].dropna().astype(str).unique():
-                    if a.upper().startswith("HROCH2"):
+                    if a.strip().lower() not in _inrun_baselines:
                         alg_names.add(a)
         if not hroch2_ver:
             if alg_names:
@@ -294,6 +297,7 @@ def collect_provenance(
     for name, df in sorted(suites.items()):
         meta = get_suite_audit(name)
         err_count = int((df["error"].fillna("").astype(str).str.len() > 0).sum()) if "error" in df.columns else 0
+        mean_time = float(df["fit_time_s"].mean()) if "fit_time_s" in df.columns and len(df) else None
         med_time = float(df["fit_time_s"].median()) if "fit_time_s" in df.columns and len(df) else None
         max_time = float(df["fit_time_s"].max()) if "fit_time_s" in df.columns and len(df) else None
         suite_stats[name] = {
@@ -303,6 +307,7 @@ def collect_provenance(
             "upstream_url": meta.upstream_url,
             "rows": int(len(df)),
             "errors": err_count,
+            "mean_fit_time_s": mean_time,
             "median_fit_time_s": med_time,
             "max_fit_time_s": max_time,
         }
@@ -346,20 +351,21 @@ def render_provenance_markdown(manifest: dict[str, Any]) -> str:
     env = manifest.get("environment", {})
     lines.append(
         f"- **Runtime**: Python `{env.get('python')}`, NumPy `{env.get('numpy')}`, "
-        f"SymPy `{env.get('sympy')}`, hroch2 `{env.get('hroch2')}`"
+        f"SymPy `{env.get('sympy')}`, Target `{env.get('hroch2')}`"
     )
     lines.append("")
-    lines.append("| Suite | Audit Tier | Rows | Errors | Med Fit (s) | Max Fit (s) | Upstream |")
+    lines.append("| Suite | Audit Tier | Rows | Errors | Mean Fit (s) | Max Fit (s) | Upstream |")
     lines.append("|---|---|---:|---:|---:|---:|---|")
     has_tier_c = False
     for name, st in sorted((manifest.get("suites") or {}).items()):
         if st["tier"] == "C":
             has_tier_c = True
-        med_s = f"{st['median_fit_time_s']:.2f}" if st["median_fit_time_s"] is not None else "-"
+        mean_val = st.get("mean_fit_time_s", st.get("median_fit_time_s"))
+        mean_s = f"{mean_val:.2f}" if mean_val is not None else "-"
         max_s = f"{st['max_fit_time_s']:.2f}" if st["max_fit_time_s"] is not None else "-"
         up = st["upstream_submodule"] or st["upstream_url"] or "-"
         lines.append(
-            f"| `{name}` | **{st['tier_label']}** | {st['rows']} | {st['errors']} | {med_s} | {max_s} | `{up}` |"
+            f"| `{name}` | **{st['tier_label']}** | {st['rows']} | {st['errors']} | {mean_s} | {max_s} | `{up}` |"
         )
     lines.append("")
     if has_tier_c:

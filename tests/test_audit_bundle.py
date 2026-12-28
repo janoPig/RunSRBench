@@ -148,6 +148,8 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
     report_md = (out_dir / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
     assert "Tier A" in report_md
     assert "Measured Results — **HROCH2_1s** (This Run)" in report_md
+    assert "Mean Fit (s)" in report_md
+    assert "Mean Time (s)" in report_md
     assert "Exact Numeric (NMSE<1e-10)" in report_md
     assert "Structural (SymPy Exact)" in report_md
     # Sample equations must showcase high-performing law_pass (not AST=1 failed constant law_const_fail).
@@ -155,6 +157,15 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
     assert "`law_pass`" in sample_sec
     assert "law_const_fail" not in sample_sec
     assert "1.795473" not in sample_sec
+
+    # Verify non-HROCH2 algorithm names (e.g. original HROCH or PySR) render dynamically too.
+    from benchmarks.generate_report import section_pisr, render_sample_equations
+
+    pisr_df = pd.read_csv(in_dir / "pisr.csv")
+    pisr_df["algorithm"] = "HROCH_orig_1s"
+    sec_md, _ = section_pisr(pisr_df, out_dir / "figs_alt")
+    assert "Measured Results — **HROCH_orig_1s** (This Run)" in sec_md
+    assert "`law_pass`" in render_sample_equations({"pisr": pisr_df})
 
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["suites"]["pisr"]["tier"] == "A"

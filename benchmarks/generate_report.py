@@ -72,8 +72,42 @@ def load_all_suites(input_dir: Path) -> dict[str, pd.DataFrame]:
     return merged
 
 
+_INRUN_BASELINES = frozenset(
+    {
+        "logreg",
+        "ridgecv",
+        "ridge",
+        "randomforest",
+        "histgb",
+        "decisiontree",
+        "sindy_poly3",
+        "spearman",
+        "mutualinfo",
+        "pearson",
+    }
+)
+
+
+def _is_target_alg(name: str) -> bool:
+    """True for evaluated target algorithms (e.g. HROCH2, HROCH, PySR, Operon), False for in-run sklearn/SINDy baselines."""
+    return str(name).strip().lower() not in _INRUN_BASELINES
+
+
+def _target_mask(series: pd.Series) -> pd.Series:
+    return series.astype(str).map(_is_target_alg)
+
+
 def _bold_if_hroch(name: str) -> str:
-    return f"**{name}**" if name.upper().startswith("HROCH2") else name
+    return f"**{name}**" if _is_target_alg(name) else name
+
+
+def _alg_heading_label(df: pd.DataFrame) -> str:
+    if "algorithm" not in df.columns or df.empty:
+        return "**Evaluated Model**"
+    algs = sorted({str(a) for a in df["algorithm"].dropna() if _is_target_alg(str(a))})
+    if not algs:
+        algs = sorted({str(a) for a in df["algorithm"].dropna()})
+    return ", ".join(_bold_if_hroch(a) for a in algs) if algs else "**Evaluated Model**"
 
 
 def _save_fig(fig: plt.Figure, out_path: Path) -> None:
@@ -94,7 +128,7 @@ def section_digen(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             bal_acc=("balanced_accuracy", "mean"),
             logloss=("log_loss", "mean"),
             ast=("ast_length", "median"),
-            time_s=("fit_time_s", "median"),
+            time_s=("fit_time_s", "mean"),
         )
         .sort_values("auroc", ascending=False)
     )
@@ -121,8 +155,9 @@ def section_digen(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     ax.set_ylabel("")
     _save_fig(fig, fig_dir / "digen_auroc.png")
 
-    h_row = agg[agg["algorithm"].str.startswith("HROCH2")].iloc[0] if (agg["algorithm"].str.startswith("HROCH2")).any() else agg.iloc[0]
-    b_rows = agg[~agg["algorithm"].str.startswith("HROCH2")]
+    t_mask = _target_mask(agg["algorithm"])
+    h_row = agg[t_mask].iloc[0] if t_mask.any() else agg.iloc[0]
+    b_rows = agg[~t_mask]
     best_base = f"{b_rows.iloc[0]['algorithm']} ({fmt_num(b_rows.iloc[0]['auroc'], 4)})" if len(b_rows) else "-"
     exec_row = [
         "DIGEN (Binary Clf)",
@@ -140,7 +175,7 @@ def section_digen(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Mean AUROC", "Mean AUPRC", "Mean Bal. Acc", "Mean Log-Loss", "Med AST", "Med Time (s)"],
+            ["Algorithm", "Datasets", "Mean AUROC", "Mean AUPRC", "Mean Bal. Acc", "Mean Log-Loss", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -185,7 +220,7 @@ def section_pmlb_clf(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
                 f1=("f1_macro", "mean"),
                 logloss=("log_loss", "mean"),
                 ast=("ast_length", "median"),
-                time_s=("fit_time_s", "median"),
+                time_s=("fit_time_s", "mean"),
             )
             .sort_values("bal_acc", ascending=False)
         )
@@ -206,15 +241,16 @@ def section_pmlb_clf(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         lines.append("")
         lines.append(
             md_table(
-                ["Algorithm", "Datasets", "Mean AUROC", "Mean Bal. Acc", "Mean Macro-F1", "Mean Log-Loss", "Med AST", "Med Time (s)"],
+                ["Algorithm", "Datasets", "Mean AUROC", "Mean Bal. Acc", "Mean Macro-F1", "Mean Log-Loss", "Med AST", "Mean Time (s)"],
                 rows,
                 ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
             )
         )
         lines.append("")
 
-        h_df = agg[agg["algorithm"].str.startswith("HROCH2")]
-        b_df = agg[~agg["algorithm"].str.startswith("HROCH2")]
+        t_mask = _target_mask(agg["algorithm"])
+        h_df = agg[t_mask]
+        b_df = agg[~t_mask]
         if len(h_df):
             exec_parts.append(f"{tg[:3]} BalAcc={fmt_num(h_df.iloc[0]['bal_acc'], 3)}")
             if np.isnan(med_ast):
@@ -241,6 +277,7 @@ def section_apo(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
 
     curve_rows = []
     plot_data = []
+    alg_tag = str(df["algorithm"].iloc[0]) if "algorithm" in df.columns and len(df) else "Evaluated"
     for L in lengths:
         apo_col = f"apo_L{L}"
         apo_val = float(df[apo_col].mean()) if apo_col in df.columns else float("nan")
@@ -253,10 +290,10 @@ def section_apo(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             pct = f" ({100.0 * val / apo_val:.1f}%)" if (np.isfinite(apo_val) and apo_val > 0 and np.isfinite(val)) else ""
             row.append(fmt_num(val, 4) + pct)
             if np.isfinite(val):
-                plot_data.append({"L": L, "Mode": f"HROCH2 ({mode})", "Mean R2": val})
+                plot_data.append({"L": L, "Mode": f"{alg_tag} ({mode})", "Mean R2": val})
         curve_rows.append(row)
 
-    headers = ["Max AST Length `L`", "APO-8 Ceiling"] + [f"**HROCH2 (`{m}`)**" for m in modes]
+    headers = ["Max AST Length `L`", "APO-8 Ceiling"] + [f"**{alg_tag} (`{m}`)**" for m in modes]
     align = ["---:", "---:"] + ["---:"] * len(modes)
 
     oos_rows = []
@@ -264,12 +301,12 @@ def section_apo(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         sub = df[df["ops_mode"] == mode]
         oos_rows.append(
             [
-                f"**HROCH2 (`{mode}`)**",
+                f"**{alg_tag} (`{mode}`)**",
                 str(int(sub["dataset"].nunique())),
                 fmt_num(sub["oos_r2"].median(), 4),
                 fmt_num(sub["oos_r2_zero"].mean(), 4),
                 fmt_num(sub["oos_ast_length"].median(), 1),
-                fmt_num(sub["full_time_s"].median(), 2),
+                fmt_num(sub["full_time_s"].mean(), 2),
             ]
         )
 
@@ -306,7 +343,7 @@ def section_apo(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "### Mode B: Out-of-Sample 75/25 Split",
         "",
         md_table(
-            ["Mode", "Datasets", "Median OOS $R^2$", "Mean OOS $R^2_{\\ge 0}$", "Med OOS AST", "Med Time (s)"],
+            ["Mode", "Datasets", "Median OOS $R^2$", "Mean OOS $R^2_{\\ge 0}$", "Med OOS AST", "Mean Time (s)"],
             oos_rows,
             ["---", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -649,7 +686,7 @@ def section_classic_sr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
             nmse10_pct=("nmse_1e10", lambda s: 100.0 * float(np.mean(s))),
             med_r2=("r2", "median"),
             med_ast=("ast_length", "median"),
-            med_s=("fit_time_s", "median"),
+            med_s=("fit_time_s", "mean"),
         )
         .sort_values("family")
     )
@@ -675,7 +712,7 @@ def section_classic_sr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
             f"**{tot_nmse:.1f}%**",
             fmt_num(df["r2"].median(), 5),
             fmt_num(df["ast_length"].median(), 1),
-            fmt_num(df["fit_time_s"].median(), 2),
+            fmt_num(df["fit_time_s"].mean(), 2),
         ]
     )
 
@@ -694,15 +731,16 @@ def section_classic_sr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         "DSR/uDSR/PySR lit.",
         fmt_num(df["ast_length"].median(), 1),
     ]
+    alg_label = _alg_heading_label(df)
     lines = [
-        f"## Classic Symbolic Regression Suite ({_bold_if_hroch(alg_name)})",
+        f"## Classic Symbolic Regression Suite ({alg_label})",
         "",
         f"> **Protocol**: 55 canonical noiseless SR benchmarks (Nguyen 1-12, Nguyen-c, Livermore 1-22, Constant 1-8, Keijzer, Vladislavleva, Korns, Pagie, Jin) using standard domain intervals ({cite('dsr2021')}, {cite('nggp2021')}, {cite('udsr2022')}). Strict Exact Recovery verifies algebraic equivalence via SymPy (`simplify(pred - gt) == 0`) alongside numerical recovery (`NMSE < 1e-10`).",
         "",
-        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        f"### Measured Results — {alg_label} (This Run)",
         "",
         md_table(
-            ["Family", "Equations", "Exact Recovery", "NMSE < 1e-10", "Med $R^2$", "Med AST", "Med Time (s)"],
+            ["Family", "Equations", "Exact Recovery", "NMSE < 1e-10", "Med $R^2$", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -783,12 +821,13 @@ def section_srsd(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "Realistic scales + dummy",
         fmt_num(df["ast_length"].median(), 1),
     ]
+    alg_label = _alg_heading_label(df)
     lines = [
-        f"## SRSD-Feynman Benchmark — {cite('srsd2024')} ({_bold_if_hroch(alg_name)})",
+        f"## SRSD-Feynman Benchmark — {cite('srsd2024')} ({alg_label})",
         "",
         f"> **Protocol**: Official SRSD-Feynman datasets from HuggingFace (`yoshitomo-matsubara/srsd-feynman_*`, {cite('srsd2024')}): 30 Easy + 40 Medium + 50 Hard physics laws sampled over realistic physical orders of magnitude ($10^{{-30}}..10^{{30}}$), evaluated both clean and with injected irrelevant dummy variables (`+dummy`). Structural **Normalized Edit Distance (NED)** is computed via Zhang-Shasha tree edit distance on constant-skeletonized SymPy trees (`0.000` = exact structural recovery).",
         "",
-        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        f"### Measured Results — {alg_label} (This Run)",
         "",
         md_table(
             ["Tier", "Equations", "Mean NED (↓)", "Exact Soln (↑)", "$R^2 \\ge 0.999$", "Zero-Dummy (↑)", "Var F1 (↑)", "Med AST"],
@@ -819,7 +858,7 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             med_r2=("r2", "median"),
             mean_r2_zero=("r2_zero", "mean"),
             med_ast=("ast_length", "median"),
-            med_s=("fit_time_s", "median"),
+            med_s=("fit_time_s", "mean"),
         )
         .sort_values("med_r2", ascending=False)
     )
@@ -842,8 +881,9 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     ax.set_ylabel("")
     _save_fig(fig, fig_dir / "gecco_r2.png")
 
-    h_row = agg[agg["algorithm"].str.startswith("HROCH2")].iloc[0] if (agg["algorithm"].str.startswith("HROCH2")).any() else agg.iloc[0]
-    b_rows = agg[~agg["algorithm"].str.startswith("HROCH2")]
+    t_mask = _target_mask(agg["algorithm"])
+    h_row = agg[t_mask].iloc[0] if t_mask.any() else agg.iloc[0]
+    b_rows = agg[~t_mask]
     best_b = f"{b_rows.iloc[0]['algorithm']} ({fmt_num(b_rows.iloc[0]['med_r2'], 4)})" if len(b_rows) else "-"
     exec_row = [
         "GECCO SRBench Comp.",
@@ -858,7 +898,7 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         f"> **Protocol**: Evaluates official Zenodo competition train/test splits ({cite('gecco_zenodo')}) together with the 5 core diagnostic axes of GECCO SRBench / SRBench++ ({cite('gecco2022')}): exact rediscovery, 25D feature selection (23 noise variables), out-of-domain extrapolation, local-optima resistance, and 10% target noise against `RidgeCV`, `RandomForest`, and `HistGradientBoosting` on identical splits.",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Median Test $R^2$", "Mean Test $R^2_{\\ge 0}$", "Med AST", "Med Time (s)"],
+            ["Algorithm", "Datasets", "Median Test $R^2$", "Mean Test $R^2_{\\ge 0}$", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -985,13 +1025,14 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
         "LLM-SR / LaSR / SR-Scientist / KeplerAgent / PySR",
         fmt_num(df["ast_length"].median(), 1),
     ]
+    alg_label = _alg_heading_label(df)
     lines = [
-        f"## LLM-SRBench Scientific Equation Discovery — {cite('llmsrbench2025')} ({_bold_if_hroch(alg_name)})",
+        f"## LLM-SRBench Scientific Equation Discovery — {cite('llmsrbench2025')} ({alg_label})",
         "",
-        f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` [111] + 4 `lsr_synth` domains [128]: chemistry, biology, physics oscillators, material science; {cite('llmsrbench2025')}). Official pointwise accuracy $\\mathrm{{Acc}}_{{\\tau}} = \\mathbb{{1}}(\\max_i |(\\hat{{y}}_i - y_i)/y_i| \\le \\tau)$ is evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** splits for $\\tau \\in \\{{0.1, 0.01, 0.001\\}}$ alongside **Symbolic Accuracy (SA)** via SymPy equivalence & structural skeleton verification (`Exact` = strict SymPy difference/ratio equivalence). Note: `HROCH2` operates purely on numerical `(X, y)` arrays on 1 CPU thread without variable-name text prompts or LLM API calls.",
+        f"> **Protocol**: 239 anti-memorization scientific discovery problems (`lsr_transform` [111] + 4 `lsr_synth` domains [128]: chemistry, biology, physics oscillators, material science; {cite('llmsrbench2025')}). Official pointwise accuracy $\\mathrm{{Acc}}_{{\\tau}} = \\mathbb{{1}}(\\max_i |(\\hat{{y}}_i - y_i)/y_i| \\le \\tau)$ is evaluated on both **In-Domain (ID)** and **Out-of-Distribution (OOD)** splits for $\\tau \\in \\{{0.1, 0.01, 0.001\\}}$ alongside **Symbolic Accuracy (SA)** via SymPy equivalence & structural skeleton verification (`Exact` = strict SymPy difference/ratio equivalence). Note: the evaluated regressor operates purely on numerical `(X, y)` arrays on 1 CPU thread without variable-name text prompts or LLM API calls.",
         *synth_warn,
         "",
-        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        f"### Measured Results — {alg_label} (This Run)",
         "",
         md_table(
             [
@@ -1048,7 +1089,8 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
 
 
 def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
-    alg_name = str(df["algorithm"].iloc[0]) if "algorithm" in df.columns and len(df) else "HROCH2"
+    alg_name = ", ".join(sorted(df["algorithm"].dropna().astype(str).unique())) if "algorithm" in df.columns and len(df) else "Evaluated Model"
+    alg_label = _alg_heading_label(df)
     subsets = [
         ("All PISR-1330", df),
         ("Physical-source (978)", df[df["collection"] == "physical_978"]),
@@ -1078,7 +1120,7 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
                 f"{ex_num_pct:.1f}% ({int(ex_num_col.sum())})",
                 fmt_num(sub["r2_zero"].median(), 4),
                 fmt_num(sub["ast_length"].median(), 1),
-                fmt_num(sub["fit_time_s"].median(), 2),
+                fmt_num(sub["fit_time_s"].mean(), 2),
             ]
         )
         plot_rows.append({"Subset": label, "Metric": "Numerical (R²>0.99)", "Rate (%)": num_pct})
@@ -1106,16 +1148,16 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         fmt_num(df["ast_length"].median(), 1),
     ]
     lines = [
-        f"## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression ({_bold_if_hroch(alg_name)})",
+        f"## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression ({alg_label})",
         "",
         f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Metric columns match the PISR paper 1-to-1: **Numerical** = held-out $R^2 > 0.99$; **Structural (SymPy Exact)** = pure SymPy symbolic equivalence $F(y,x)=0$ (zero numeric fallback); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column not reported in the PISR paper.",
         "",
         "![PISR-1330 Recovery](figs/pisr_recovery.png)",
         "",
-        f"### Measured Results — {_bold_if_hroch(alg_name)} (This Run)",
+        f"### Measured Results — {alg_label} (This Run)",
         "",
         md_table(
-            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Exact Numeric (NMSE<1e-10)", "Med R²", "Med AST", "Med Time (s)"],
+            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Exact Numeric (NMSE<1e-10)", "Med R²", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -1145,7 +1187,7 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             med_r2=("r2_zero", "median"),
             int_ok=("integration_ok", "mean"),
             ast=("ast_length", "median"),
-            time_s=("fit_time_s", "median"),
+            time_s=("fit_time_s", "mean"),
         )
         .sort_values(["noise", "r2_gt_09"], ascending=[True, False])
     )
@@ -1173,12 +1215,13 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     ax.set_ylim(0, 105)
     _save_fig(fig, fig_dir / "odebench_accuracy.png")
 
-    h_df = agg[agg["algorithm"].str.upper().str.startswith("HROCH2")]
+    t_mask = _target_mask(agg["algorithm"])
+    h_df = agg[t_mask]
     c_row = h_df[h_df["noise"] == 0.0]
     n_row = h_df[h_df["noise"] > 0.0]
     c_txt = f"σ=0: {100.0 * float(c_row['r2_gt_09'].iloc[0]):.1f}%" if len(c_row) else "-"
     n_txt = f", σ=0.05: {100.0 * float(n_row['r2_gt_09'].iloc[0]):.1f}%" if len(n_row) else ""
-    b_clean = agg[(~agg["algorithm"].str.upper().str.startswith("HROCH2")) & (agg["noise"] == 0.0)]
+    b_clean = agg[(~t_mask) & (agg["noise"] == 0.0)]
     b_txt = f"SINDy σ=0: {100.0 * float(b_clean['r2_gt_09'].iloc[0]):.1f}% | ODEFormer ~65%" if len(b_clean) else "ODEFormer ~65%"
     exec_row = [
         "ODEBench (63 Dynamical Systems)",
@@ -1197,7 +1240,7 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Noise σ", "Algorithm", "ODEs (Traj)", "Acc (R²>0.9)", "Acc (R²>0.99)", "Med R²", "LSODA OK", "Med AST", "Med Time (s)"],
+            ["Noise σ", "Algorithm", "ODEs (Traj)", "Acc (R²>0.9)", "Acc (R²>0.99)", "Med R²", "LSODA OK", "Med AST", "Mean Time (s)"],
             rows,
             ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -1224,7 +1267,7 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
             mean_r2=("r2_zero", "mean"),
             med_nmse=("nmse", "median"),
             ast=("ast_length", "median"),
-            time_s=("fit_time_s", "median"),
+            time_s=("fit_time_s", "mean"),
         )
         .sort_values(["track", "med_r2"], ascending=[True, False])
     )
@@ -1248,14 +1291,15 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
     ax.set_ylabel("Test R² (0-floored)")
     _save_fig(fig, fig_dir / "srbench2025_r2.png")
 
-    h_rows = agg[agg["algorithm"].str.upper().str.startswith("HROCH2")]
+    t_mask = _target_mask(agg["algorithm"])
+    h_rows = agg[t_mask]
     bb = h_rows[h_rows["track"] == "blackbox"]
     fp = h_rows[h_rows["track"] == "first_principles"]
     h_txt = (
         f"BB Med R²={fmt_num(bb['med_r2'].iloc[0], 4) if len(bb) else '-'}, "
         f"FP Med R²={fmt_num(fp['med_r2'].iloc[0], 4) if len(fp) else '-'}"
     )
-    b_rows = agg[~agg["algorithm"].str.upper().str.startswith("HROCH2")]
+    b_rows = agg[~t_mask]
     best_b = b_rows.sort_values("med_r2", ascending=False).iloc[0] if len(b_rows) else None
     b_txt = f"{best_b['algorithm']} ({best_b['track']} {fmt_num(best_b['med_r2'], 4)})" if best_b is not None else "-"
     exec_row = [
@@ -1275,7 +1319,7 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Track", "Algorithm", "Datasets", "Median R²", "Mean R²", "Median NMSE", "Med AST", "Med Time (s)"],
+            ["Track", "Algorithm", "Datasets", "Median R²", "Mean R²", "Median NMSE", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -1302,7 +1346,7 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
             mean_r2=("r2_zero", "mean"),
             med_nrmse=("nrmse", "median"),
             ast=("ast_length", "median"),
-            time_s=("fit_time_s", "median"),
+            time_s=("fit_time_s", "mean"),
         )
         .sort_values("med_r2", ascending=False)
     )
@@ -1327,8 +1371,9 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
     ax.set_ylabel("")
     _save_fig(fig, fig_dir / "openml_ctr23_r2.png")
 
-    h_row = agg[agg["algorithm"].str.upper().str.startswith("HROCH2")].iloc[0] if (agg["algorithm"].str.upper().str.startswith("HROCH2")).any() else agg.iloc[0]
-    b_rows = agg[~agg["algorithm"].str.upper().str.startswith("HROCH2")]
+    t_mask = _target_mask(agg["algorithm"])
+    h_row = agg[t_mask].iloc[0] if t_mask.any() else agg.iloc[0]
+    b_rows = agg[~t_mask]
     best_b = f"{b_rows.iloc[0]['algorithm']} (Med R²={fmt_num(b_rows.iloc[0]['med_r2'], 4)})" if len(b_rows) else "-"
     exec_row = [
         "OpenML-CTR23 (Study 353)",
@@ -1347,7 +1392,7 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Median R²", "Mean R²", "Median NRMSE", "Med AST", "Med Time (s)"],
+            ["Algorithm", "Datasets", "Median R²", "Mean R²", "Median NRMSE", "Med AST", "Mean Time (s)"],
             rows,
             ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
@@ -1383,7 +1428,9 @@ def render_sample_equations(suites: dict[str, pd.DataFrame]) -> str:
             continue
         sub = df[df[eq_col].fillna("").astype(str).str.len() > 0].copy()
         if "algorithm" in sub.columns:
-            sub = sub[sub["algorithm"].astype(str).str.upper().str.startswith("HROCH2")]
+            t_sub = sub[_target_mask(sub["algorithm"])]
+            if not t_sub.empty:
+                sub = t_sub
         if sub.empty:
             continue
         # Pick up to 2 compact, genuinely high-performing non-trivial formulas per suite
