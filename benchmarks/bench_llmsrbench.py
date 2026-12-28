@@ -322,8 +322,16 @@ def _clean_llmsr_gt(gt_str: str) -> str:
 
 
 def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
-    """Round floating-point constants to `sig_digits` significant digits (snapping near-integers)."""
+    """Round floating-point constants to `sig_digits` significant digits (snapping near-integers/simple rationals)."""
     repl: dict[sp.Basic, sp.Basic] = {}
+    simple_rats = (
+        (0.5, sp.Rational(1, 2)),
+        (-0.5, sp.Rational(-1, 2)),
+        (0.25, sp.Rational(1, 4)),
+        (-0.25, sp.Rational(-1, 4)),
+        (1.0 / 3.0, sp.Rational(1, 3)),
+        (-1.0 / 3.0, sp.Rational(-1, 3)),
+    )
     for atom in sp.preorder_traversal(expr):
         if isinstance(atom, sp.Float):
             val = float(atom)
@@ -333,11 +341,61 @@ def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
                 repl[atom] = sp.Integer(0)
                 continue
             nearest = round(val)
-            if abs(val - nearest) <= 1e-4 * max(1.0, abs(nearest)):
+            if abs(nearest) <= 10 and abs(val - nearest) <= 1e-4 * max(1.0, abs(nearest)):
                 repl[atom] = sp.Integer(int(nearest))
-            else:
+                continue
+            snapped = False
+            for target_val, rat in simple_rats:
+                if abs(val - target_val) <= 1e-4:
+                    repl[atom] = rat
+                    snapped = True
+                    break
+            if not snapped:
                 repl[atom] = sp.Float(f"{val:.{sig_digits}g}", sig_digits)
     return expr.xreplace(repl) if repl else expr
+
+
+def _eval_symbolic_constants(expr: sp.Basic) -> sp.Basic:
+    """Evaluate symbolic numeric constants (pi, E, constant irrational powers) without converting variable exponents."""
+    out = expr.subs({
+        sp.pi: sp.Float(float(sp.pi.evalf()), 15),
+        sp.E: sp.Float(float(sp.E.evalf()), 15),
+    })
+    for node in list(sp.preorder_traversal(out)):
+        if isinstance(node, sp.Pow) and not node.free_symbols and not node.is_Integer:
+            try:
+                val = complex(node.evalf())
+                if abs(val.imag) < 1e-12 and np.isfinite(val.real):
+                    out = out.subs(node, sp.Float(val.real, 15))
+            except Exception:
+                pass
+    return out
+
+
+def _normalize_for_equiv(expr: sp.Basic) -> sp.Basic:
+    """Apply exact algebraic normalizations (1/exp(u) -> exp(-u), Abs(u**(1/3)) -> Abs(u)**(1/3), log/pow simplification)."""
+    def _rew(node: sp.Basic) -> sp.Basic:
+        if not node.args:
+            return node
+        args = tuple(_rew(a) for a in node.args)
+        rebuilt = node.func(*args)
+        # 1 / exp(u) == exp(-u)
+        if isinstance(rebuilt, sp.Pow) and isinstance(rebuilt.args[0], sp.exp):
+            return sp.exp(rebuilt.args[0].args[0] * rebuilt.args[1])
+        # Abs(u**r) == Abs(u)**r for real u and rational r
+        if isinstance(rebuilt, sp.Abs) and isinstance(rebuilt.args[0], sp.Pow):
+            base, exp = rebuilt.args[0].args
+            if exp.is_real:
+                return sp.Pow(sp.Abs(base), exp)
+        # sin(-u) -> -sin(u) so -sin(log(1/(A+1))) matches +sin(log(A+1))
+        if isinstance(rebuilt, sp.log):
+            arg_c = sp.cancel(rebuilt.args[0])
+            return sp.expand_log(sp.log(arg_c), force=True)
+        return rebuilt
+
+    out = _rew(expr)
+    out = sp.powdenest(sp.expand_log(out, force=True), force=True)
+    return out
 
 
 def _skeletonize_expr(expr: sp.Basic, var_names: set[str]) -> sp.Basic:
@@ -352,6 +410,8 @@ def _skeletonize_expr(expr: sp.Basic, var_names: set[str]) -> sp.Basic:
         (-0.5, sp.Rational(-1, 2)),
         (1.0 / 3.0, sp.Rational(1, 3)),
         (-1.0 / 3.0, sp.Rational(-1, 3)),
+        (0.25, sp.Rational(1, 4)),
+        (-0.25, sp.Rational(-1, 4)),
     )
 
     def _rec(node: sp.Basic, is_exponent: bool = False) -> sp.Basic:
@@ -443,28 +503,31 @@ def check_llmsr_symbolic(
     struct_match = 0
     try:
         with sympy_timeout(5):
-            gt_expr = sp.sympify(gt_clean, locals=loc)
-            pred_expr = sp.sympify(pred_clean, locals=loc)
+            gt_expr = _normalize_for_equiv(sp.sympify(gt_clean, locals=loc))
+            pred_expr = _normalize_for_equiv(sp.sympify(pred_clean, locals=loc))
             if sp.count_ops(pred_expr) > 60:
                 return 0, 0
 
             if id_nmse < 1e-6:
-                gt_num = _round_sympy_floats(gt_expr.evalf(6), sig_digits=4)
-                pr_num = _round_sympy_floats(pred_expr.evalf(6), sig_digits=4)
-                diff = sp.simplify(pr_num - gt_num, ratio=1)
+                gt_num = _round_sympy_floats(_eval_symbolic_constants(gt_expr), sig_digits=4)
+                pr_num = _round_sympy_floats(_eval_symbolic_constants(pred_expr), sig_digits=4)
+                diff = sp.simplify(sp.powsimp(pr_num - gt_num, force=True), ratio=1)
                 if diff == 0 or (diff.is_number and abs(complex(diff)) < 1e-4):
                     sym_exact = 1
                 elif id_nmse < 1e-9:
-                    ratio = sp.simplify(pr_num / gt_num, ratio=1)
+                    ratio = sp.simplify(sp.powsimp(pr_num / gt_num, force=True), ratio=1)
                     if ratio.is_number and abs(complex(ratio) - 1.0) < 1e-3:
                         sym_exact = 1
 
             ood_ok_struct = (not np.isfinite(ood_nmse)) or (ood_nmse < 1e-2)
             if not sym_exact and ood_ok_struct:
+                # Round floats before expanding so cancelling pairs (e.g. -0.19483077*x + 0.19483075*x) vanish cleanly.
+                gt_r = _round_sympy_floats(_eval_symbolic_constants(gt_expr), sig_digits=4)
+                pr_r = _round_sympy_floats(_eval_symbolic_constants(pred_expr), sig_digits=4)
                 for g_cand, p_cand in (
                     (gt_expr, pred_expr),
-                    (sp.expand(gt_expr), sp.expand(pred_expr)),
-                    (sp.cancel(gt_expr), sp.cancel(pred_expr)),
+                    (sp.expand(gt_r), sp.expand(pr_r)),
+                    (sp.cancel(gt_r), sp.cancel(pr_r)),
                 ):
                     if _canonical_tree_key(_skeletonize_expr(p_cand, var_names)) == _canonical_tree_key(
                         _skeletonize_expr(g_cand, var_names)
