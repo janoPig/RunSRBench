@@ -154,6 +154,60 @@ CITATIONS: dict[str, Citation] = {
         venue="arXiv preprint",
         url="https://arxiv.org/abs/2602.12259",
     ),
+    "functionevolve2026": Citation(
+        key="functionevolve2026",
+        short="Xia et al., 2026 (FunctionEvolve)",
+        authors="Z. Xia, J. Zhu, D. Yan",
+        year=2026,
+        title="FunctionEvolve: Structure-Guided Symbolic Regression with LLMs",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2606.07704",
+    ),
+    "ptbsearch2026": Citation(
+        key="ptbsearch2026",
+        short="Li, 2026 (PTB-Search)",
+        authors="P. Li",
+        year=2026,
+        title="Dictionaries, Not Darwin: Set-Level Selection Beats LLM Evolution in Scientific Equation Discovery",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2607.04108",
+    ),
+    "asr2026": Citation(
+        key="asr2026",
+        short="Zhao et al., 2026 (A-SR)",
+        authors="W. Zhao, D. Liu, K. Xu, F. Liu, Z. Zhao, F. Ben",
+        year=2026,
+        title="A-SR: Self-Evolving Agentic LLMs for Symbolic Regression via Hierarchical Coordination",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2608.04872",
+    ),
+    "srharness2026": Citation(
+        key="srharness2026",
+        short="Yu et al., 2026 (SRHarness)",
+        authors="Z. Yu, S. Zhou, H. Huang, J. Ding, Y. Li",
+        year=2026,
+        title="SRHarness: A Harness for Agentic Symbolic Regression",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2609.35501",
+    ),
+    "risr2026": Citation(
+        key="risr2026",
+        short="Li et al., 2026 (RISR)",
+        authors="H. Li, W. Zhang, W. Zhao, E. Jung, R. Sheng, Y. Sun",
+        year=2026,
+        title="RISR: Residual-Informed Scientific Equation Discovery with Large Language Models",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2610.11387",
+    ),
+    "hybridsr2026": Citation(
+        key="hybridsr2026",
+        short="Voigt et al., 2026 (HybridSR)",
+        authors="H. Voigt, M. Wenig, M. Habeck, J. Giesen",
+        year=2026,
+        title="HybridSR: Efficiently Guiding Search-based Symbolic Regression",
+        venue="arXiv preprint",
+        url="https://arxiv.org/abs/2612.12051",
+    ),
     "dsr2021": Citation(
         key="dsr2021",
         short="Petersen et al., ICLR 2021",
@@ -404,28 +458,40 @@ LLMSR_PUBLISHED_TABLE: list[list[str]] = [
     ["**Direct Prompt** (GPT-4o-mini)", "7.21% / 6.31%", "0.00% / 13.88%", "0.00% / 4.16%", "4.54% / 9.09%", "0.00% / 0.00%", cite("llmsrbench2025")],
 ]
 
-# Post-paper 2025-2026 evaluations on LSR-Synth (SR-Scientist, ICLR 2026, arXiv:2510.11661 Tables 4 & 5):
-# Columns: Method, Overall Acc_0.01, Overall Acc_0.001, MatSci / Chem / Bio / Phys Acc_0.01, SA (%), Reference
+# Post-paper 2025-2026 evaluations on LSR-Synth (129 tasks: Chem 36, Bio 24, Phys 44, MatSci 25):
+# Combines FunctionEvolve (arXiv:2606.07704 Table 1), SRHarness (arXiv:2609.35501 Table 11),
+# RISR (arXiv:2610.11387 Table 9), and SR-Scientist (arXiv:2510.11661 Tables 4 & 5).
 LLMSR_POSTPAPER_SYNTH_TABLE: list[list[str]] = [
-    ["**SR-Scientist** (GPT-OSS-120B)", "63.57%", "49.35%", "74.7 / 81.5 / 66.7 / 40.9%", "7.00%", cite("srscientist2025")],
-    ["**SR-Scientist** (Qwen3-Coder-480B)", "49.09%", "24.55%", "86.7 / 40.7 / 50.0 / 34.1%", "7.00%", cite("srscientist2025")],
-    ["**SR-Scientist** (GLM-4.5-Air)", "48.32%", "25.06%", "81.3 / 45.4 / 40.3 / 36.4%", "7.75%", cite("srscientist2025")],
-    ["**LLM-SR** (Qwen3-Coder-480B)", "41.08%", "18.09%", "80.0 / 36.1 / 30.6 / 28.8%", "5.43%", cite("srscientist2025")],
-    ["**SR-Scientist + RL** (Qwen3-Coder-30B)", "40.92%", "20.69%", "85.3 / 37.4 / 29.2 / 25.0%", "-", cite("srscientist2025")],
-    ["**PySR** (Classical SR, no LLM)", "29.46%", "14.47%", "53.3 / 25.9 / 16.7 / 25.8%", "4.65%", cite("srscientist2025") + ", " + cite("pysr2023")],
-    ["**uDSR** (Neural+GP, no LLM)", "29.46%", "12.40%", "36.0 / 50.0 / 29.2 / 9.1%", "0.77%", cite("srscientist2025") + ", " + cite("udsr2022")],
-    ["**LaSR** (GPT-OSS-120B)", "16.02%", "10.08%", "20.0 / 18.5 / 9.7 / 15.2%", "-", cite("srscientist2025")],
-    ["**NeSymReS** (Transformer, no LLM)", "3.10%", "0.78%", "8.0 / 2.8 / 4.2 / 0.0%", "-", cite("srscientist2025")],
-    ["**E2E / DSR / GPLearn** (no LLM)", "0.00-0.26%", "0.00%", "<=1.3% across all 4 domains", "-", cite("srscientist2025")],
+    ["**FunctionEvolve** (Claude Opus 4.6)", "55.8% (SA@50: 82.9%)", "87.6% (113/129)", "-", "1.38e-13", cite("functionevolve2026")],
+    ["**FunctionEvolve** (DeepSeek-V4-Pro)", "55.0% (SA@50: 76.7%)", "86.0% (111/129)", "-", "1.78e-13", cite("functionevolve2026")],
+    ["**FunctionEvolve** (GPT-5.2 medium)", "53.5% (SA@50: 79.8%)", "86.0% (111/129)", "-", "2.08e-13", cite("functionevolve2026")],
+    ["**FunctionEvolve** (Qwen3.6-27B)", "29.5% (SA@50: 66.7%)", "84.5% (109/129)", "-", "2.06e-13", cite("functionevolve2026")],
+    ["**FunctionEvolve** (No LLM — pure search)", "12.4% (SA@50: 22.5%)", "60.5% (78/129)", "-", "1.47e-10", cite("functionevolve2026")],
+    ["**SRHarness** (DeepSeek-v4.1-flash)", "15.50%", "92.7 / 93.9 / 98.4 / 100% (ID)", "-", "-", cite("srharness2026")],
+    ["**RISR** (Qwen3-Coder-30B)", "13.18% (17/129)", "-", "-", "-", cite("risr2026")],
+    ["**SR-Scientist** (GPT-OSS-120B)", "7.00%", "-", "63.57% (Acc0.001: 49.35%)", "-", cite("srscientist2025")],
+    ["**SR-Scientist** (GLM-4.5-Air)", "7.75%", "-", "48.32% (Acc0.001: 25.06%)", "-", cite("srscientist2025")],
+    ["**SR-Scientist** (Qwen3-Coder-480B)", "7.00%", "-", "49.09% (Acc0.001: 24.55%)", "-", cite("srscientist2025")],
+    ["**A-SR** (Llama-3.1-8B)", "-", "-", "Phys 27.3 / Mat 84.0 / Chem 31.9 / Bio 50.0%", "5.4e-6..9.0e-4", cite("asr2026")],
+    ["**PySR** (Classical SR, no LLM)", "4.65–6.20%", "39.5% (FE) / 75–100% (SRH)", "29.46% (Acc0.001: 14.47%)", "-", cite("srscientist2025") + ", " + cite("functionevolve2026") + ", " + cite("srharness2026")],
+    ["**uDSR** (Neural+GP, no LLM)", "0.77%", "-", "29.46% (Acc0.001: 12.40%)", "-", cite("srscientist2025") + ", " + cite("udsr2022")],
+    ["**NeSymReS / E2E / DSR / GPLearn** (no LLM)", "-", "-", "0.00–3.10%", "-", cite("srscientist2025")],
 ]
 
-# Post-paper 2025-2026 evaluations on LSR-Transform (KeplerAgent, arXiv:2602.12259 Table 1) & DrSR (arXiv:2506.04282):
+# Post-paper 2025-2026 evaluations on LSR-Transform (111 tasks) & Full LLM-SRBench (239 tasks):
+# Combines SRHarness (2609.35501 Table 12), HybridSR (2612.12051 Table 5), PTB-Search (2607.04108 Table 2),
+# KeplerAgent (2602.12259 Table 1), and DrSR (2506.04282).
 LLMSR_POSTPAPER_TRANSFORM_TABLE: list[list[str]] = [
-    ["**KeplerAgent @3** (Physics-guided LLM + PySR)", "42.34%", "1.21", "698 s (125k tok)", cite("kepleragent2026")],
-    ["**PySR** (Classical SR, multi-core)", "37.84%", "2.82", "2,440 s (0 tok)", cite("kepleragent2026") + ", " + cite("pysr2023")],
-    ["**KeplerAgent @1** (Physics-guided LLM + PySR)", "35.14%", "1.50", "238 s (42k tok)", cite("kepleragent2026")],
-    ["**LLM-SR** (GPT-4o-mini)", "31.53%", "0.09", "2,118 s (209k tok)", cite("llmsrbench2025") + ", " + cite("kepleragent2026")],
-    ["**DrSR** (Dual Reasoning, Llama-3.1; subset)", "-", "6e-4 (LSR-Tr2)", "LLM dual-reasoning loop", cite("drsr2025")],
+    ["**SRHarness** (DeepSeek-v4-flash; LSR-Transform)", "93.69%", "88.37% (Acc0.1)", "1.24e-14 (12.5 min)", cite("srharness2026")],
+    ["**SRHarness** (GLM-5.3; LSR-Transform)", "90.09%", "89.91% (Acc0.1)", "1.24e-14 (3.6 min)", cite("srharness2026")],
+    ["**SR-Scientist** (GLM-5.3-flash; LSR-Transform)", "66.67%", "86.38% (Acc0.1)", "2.41e-14 (7.4 min)", cite("srharness2026") + ", " + cite("srscientist2025")],
+    ["**KeplerAgent @3** (Physics LLM + PySR; LSR-Transform)", "42.34%", "-", "1.21 (11.6 min, 125k tok)", cite("kepleragent2026")],
+    ["**PySR** (Classical SR, no LLM; LSR-Transform)", "35.14–37.84%", "77.33% (Acc0.1)", "1.44e-4..2.82 (25–41 min)", cite("srharness2026") + ", " + cite("kepleragent2026")],
+    ["**LLM-SR** (GPT-4o-mini; LSR-Transform)", "31.53%", "39.64% (Acc0.1)", "9.1e-3 (35 min, 209k tok)", cite("llmsrbench2025") + ", " + cite("kepleragent2026")],
+    ["**HybridSR** (Non-LLM multi-solver; All 239)", "73.6% Rec", "94.5% OOD", "Non-LLM search orchestrator", cite("hybridsr2026")],
+    ["**PySR / Operon / E2E** (Non-LLM; All 239)", "27.8 / 20.3 / 6.8% Rec", "57.9 / 47.5 / 13.6% OOD", "Matched non-LLM baselines", cite("hybridsr2026")],
+    ["**PTB-Search** (DeepSeek-V4 / Llama-3.1; All 239)", "-", "77.0% / 73.2% (Acc0.1)", "9.24e-5 (100 LLM calls)", cite("ptbsearch2026")],
+    ["**DrSR** (Dual Reasoning, Llama-3.1; subset)", "-", "96.3% (LSR-Tr2)", "6e-4", cite("drsr2025")],
 ]
 
 SRBENCH_MODERN_CONTEXT_TABLE: list[list[str]] = [
