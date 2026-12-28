@@ -130,6 +130,22 @@ jobs:
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
+      - name: Cache LLM-SRBench dataset
+        id: cache-llmsrbench
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/llmsrbench
+          key: llmsrbench-${{ env.CACHE_VERSION }}
+
+      - name: Prefetch LLM-SRBench HDF5 & metadata from Hugging Face
+        if: steps.cache-llmsrbench.outputs.cache-hit != 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_llmsrbench.py \
+            --cache-dir "${CACHE_ROOT}/llmsrbench" \
+            --prefetch-only
+
   run:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -139,6 +155,8 @@ jobs:
         shard: ${{ fromJSON(needs.prepare.outputs.shard_list) }}
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize pinned upstream/llm-srbench submodule
+        run: git submodule update --init --depth 1 upstream/llm-srbench
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -147,6 +165,11 @@ jobs:
         with:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/llmsrbench
+          key: llmsrbench-${{ env.CACHE_VERSION }}
           fail-on-cache-miss: true
       - name: Install target regressor
         env:
@@ -164,6 +187,7 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_llmsrbench.py \
+            --cache-dir "${CACHE_ROOT}/llmsrbench" \
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare.outputs.num_shards }}" \
@@ -182,6 +206,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize pinned upstream/llm-srbench submodule
+        run: git submodule update --init --depth 1 upstream/llm-srbench
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -203,6 +229,9 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
+          cp BENCHMARK_AUDIT.md "${RUNNER_TEMP}/report/BENCHMARK_AUDIT.md"
+          cat "${RUNNER_TEMP}"/all_raw/*.jsonl > "${RUNNER_TEMP}/report/data/llmsrbench_upstream.jsonl" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: report_llmsrbench_${{ needs.prepare.outputs.time_label }}

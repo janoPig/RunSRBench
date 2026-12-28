@@ -145,7 +145,22 @@ jobs:
           unzip -q "${RUNNER_TEMP}/pmlb_master.zip" -d "${RUNNER_TEMP}"
           rm -rf /home/runner/work/srbench_cache/pmlb
           mv "${RUNNER_TEMP}/pmlb_master" /home/runner/work/srbench_cache/pmlb
-          rm -f "${RUNNER_TEMP}/pmlb_master.zip" 
+          rm -f "${RUNNER_TEMP}/pmlb_master.zip"
+
+      - name: Cache SRBench 2025 First-Principles datasets
+        id: cache-srbench2025-fp
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_fp
+          key: srbench2025-fp-${{ env.CACHE_VERSION }}
+
+      - name: Prefetch SRBench 2025 First-Principles PMLB datasets
+        if: steps.cache-srbench2025-fp.outputs.cache-hit != 'true'
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srbench2025.py \
+            --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
+            --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
+            --prefetch-only
 
   run:
     needs: prepare
@@ -170,6 +185,11 @@ jobs:
           path: /home/runner/work/srbench_cache/pmlb
           key: pmlb-v1
           fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_fp
+          key: srbench2025-fp-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
       - name: Install target regressor
         env:
           HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
@@ -186,6 +206,7 @@ jobs:
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srbench2025.py \
             --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
+            --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
             --time-limit "${{ inputs.time_limit }}" \
             --n-seeds 30 \
             --shard "${{ matrix.shard }}" \
@@ -226,6 +247,7 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
       - uses: actions/upload-artifact@v4
         with:
           name: report_srbench2025_${{ needs.prepare.outputs.time_label }}

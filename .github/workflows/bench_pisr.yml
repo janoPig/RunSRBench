@@ -137,14 +137,14 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/pisr
           key: pisr1330-${{ env.CACHE_VERSION }}
 
-      - name: Download PISR-1330 official JSONL archives
+      - name: Stage pinned PISR-1330 dataset from upstream/pisr submodule
         if: steps.cache-pisr.outputs.cache-hit != 'true'
         run: |
+          git submodule update --init --depth 1 upstream/pisr
           mkdir -p "${CACHE_ROOT}/pisr"
-          BASE="https://raw.githubusercontent.com/ChenxiHeCam/Physics_Informed_Symbolic_Regression/main/benchmarks/pisr-1330"
-          curl -fsSL -o "${CACHE_ROOT}/pisr/fit_rank.jsonl.gz" "${BASE}/inputs/fit_rank.jsonl.gz"
-          curl -fsSL -o "${CACHE_ROOT}/pisr/score.jsonl.gz" "${BASE}/assessment/score.jsonl.gz"
-          curl -fsSL -o "${CACHE_ROOT}/pisr/reference_register.jsonl.gz" "${BASE}/assessment/reference_register.jsonl.gz" 
+          cp upstream/pisr/benchmarks/pisr-1330/inputs/fit_rank.jsonl.gz "${CACHE_ROOT}/pisr/fit_rank.jsonl.gz"
+          cp upstream/pisr/benchmarks/pisr-1330/assessment/score.jsonl.gz "${CACHE_ROOT}/pisr/score.jsonl.gz"
+          cp upstream/pisr/benchmarks/pisr-1330/assessment/reference_register.jsonl.gz "${CACHE_ROOT}/pisr/reference_register.jsonl.gz"
 
   run:
     needs: prepare
@@ -225,6 +225,8 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
+          cp BENCHMARK_AUDIT.md "${RUNNER_TEMP}/report/BENCHMARK_AUDIT.md"
       - uses: actions/upload-artifact@v4
         with:
           name: report_pisr_${{ needs.prepare.outputs.time_label }}

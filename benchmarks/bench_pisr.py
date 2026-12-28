@@ -46,6 +46,7 @@ PISR_RAW_BASE = (
     "https://raw.githubusercontent.com/ChenxiHeCam/"
     "Physics_Informed_Symbolic_Regression/main/benchmarks/pisr-1330"
 )
+UPSTREAM_PISR_DATA_DIR = ROOT / "upstream" / "pisr" / "benchmarks" / "pisr-1330"
 OFFICIAL_SEEDS = (11, 23, 37)
 
 
@@ -59,15 +60,26 @@ def _read_jsonl_gz(path: Path) -> list[dict]:
     return records
 
 
-def load_pisr_tasks(cache_dir: Path, subset_filter: str = "all") -> list[dict]:
-    """Download and join official PISR-1330 fit/rank, score, and reference JSONL archives."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    p_in = safe_download(f"{PISR_RAW_BASE}/inputs/fit_rank.jsonl.gz", cache_dir / "fit_rank.jsonl.gz")
-    p_sc = safe_download(f"{PISR_RAW_BASE}/assessment/score.jsonl.gz", cache_dir / "score.jsonl.gz")
-    p_rf = safe_download(
-        f"{PISR_RAW_BASE}/assessment/reference_register.jsonl.gz",
-        cache_dir / "reference_register.jsonl.gz",
-    )
+def load_pisr_tasks(cache_dir: Path | None = None, subset_filter: str = "all") -> list[dict]:
+    """Load official PISR-1330 fit/rank, score, and reference JSONL archives.
+
+    Prefers the pinned upstream git submodule (`upstream/pisr/benchmarks/pisr-1330`),
+    falling back to `cache_dir` (downloading only if absent).
+    """
+    up_in = UPSTREAM_PISR_DATA_DIR / "inputs" / "fit_rank.jsonl.gz"
+    up_sc = UPSTREAM_PISR_DATA_DIR / "assessment" / "score.jsonl.gz"
+    up_rf = UPSTREAM_PISR_DATA_DIR / "assessment" / "reference_register.jsonl.gz"
+    if up_in.is_file() and up_sc.is_file() and up_rf.is_file():
+        p_in, p_sc, p_rf = up_in, up_sc, up_rf
+    else:
+        cdir = cache_dir if cache_dir is not None else Path("pisr_cache")
+        cdir.mkdir(parents=True, exist_ok=True)
+        p_in = safe_download(f"{PISR_RAW_BASE}/inputs/fit_rank.jsonl.gz", cdir / "fit_rank.jsonl.gz")
+        p_sc = safe_download(f"{PISR_RAW_BASE}/assessment/score.jsonl.gz", cdir / "score.jsonl.gz")
+        p_rf = safe_download(
+            f"{PISR_RAW_BASE}/assessment/reference_register.jsonl.gz",
+            cdir / "reference_register.jsonl.gz",
+        )
 
     inputs = _read_jsonl_gz(p_in)
     scores = {r["law_id"]: r for r in _read_jsonl_gz(p_sc)}
@@ -111,8 +123,10 @@ def load_pisr_tasks(cache_dir: Path, subset_filter: str = "all") -> list[dict]:
 
 
 def _dict_to_xy(tbl: dict, predictors: list[str], target: str) -> tuple[np.ndarray, np.ndarray]:
-    X = np.column_stack([np.asarray(tbl[p], dtype=np.float64) for p in predictors])
     y = np.asarray(tbl[target], dtype=np.float64).ravel()
+    if not predictors:
+        return np.empty((len(y), 0), dtype=np.float64), y
+    X = np.column_stack([np.asarray(tbl[p], dtype=np.float64) for p in predictors])
     return X, y
 
 
@@ -124,7 +138,33 @@ def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
             if abs(val) < 1e-4:
                 out = out.subs(atom, sp.Integer(0))
             else:
-                out = out.subs(atom, sp.Float(f"{val:.{sig_digits}g}", sig_digits))
+                # Snap near-integers and exact half-integers so exp(1.0*log(x)) and x**0.5 simplify cleanly.
+                nearest_int = round(val)
+                if abs(nearest_int) <= 10 and abs(val - nearest_int) <= 1e-4 * max(1.0, abs(nearest_int)):
+                    out = out.subs(atom, sp.Integer(nearest_int))
+                elif abs(val * 2.0 - round(val * 2.0)) <= 1e-4 and abs(val) <= 5.0:
+                    out = out.subs(atom, sp.Rational(int(round(val * 2.0)), 2))
+                else:
+                    out = out.subs(atom, sp.Float(f"{val:.{sig_digits}g}", sig_digits))
+    return out
+
+
+def _eval_symbolic_constants(expr: sp.Basic) -> sp.Basic:
+    """Replace symbolic pi/E and constant Pow/Mul factors with floats while keeping variable exponents exact."""
+    subs_const = {
+        sp.pi: sp.Float(float(sp.pi.evalf()), 15),
+        sp.E: sp.Float(float(sp.E.evalf()), 15),
+    }
+    out = expr.subs(subs_const)
+    # Also evaluate purely numeric irrational subexpressions (e.g. 3**(1/3), sqrt(2)) not containing free symbols.
+    for node in list(sp.preorder_traversal(out)):
+        if isinstance(node, sp.Pow) and not node.free_symbols and not node.is_Integer:
+            try:
+                val = complex(node.evalf())
+                if abs(val.imag) < 1e-12 and np.isfinite(val.real):
+                    out = out.subs(node, sp.Float(val.real, 15))
+            except Exception:
+                pass
     return out
 
 
@@ -133,17 +173,23 @@ def _check_pisr_structural(
     target_name: str,
     predictors: list[str],
     const_predictors: dict[str, float],
+    positive_vars: set[str],
     ref_variants: list[str],
     nmse_score: float,
-) -> tuple[bool, bool]:
-    """Return (symbolic_exact, structural_match) checking F(target=pred, predictors) == 0."""
+) -> bool:
+    """Return strict SymPy symbolic exactness checking F(target=pred, predictors) == 0 (NO numeric fallback)."""
     if not np.isfinite(nmse_score) or nmse_score > 1e-3:
-        return False, False
+        return False
     if not pred_str or len(pred_str) > 500 or not ref_variants:
-        return False, bool(nmse_score < 1e-10)
+        return False
 
-    sym_map: dict[str, sp.Basic] = {name: sp.Symbol(name, real=True) for name in predictors}
-    tgt_sym = sp.Symbol(target_name, real=True)
+    def _mk_sym(name: str) -> sp.Symbol:
+        if name in positive_vars:
+            return sp.Symbol(name, real=True, positive=True)
+        return sp.Symbol(name, real=True)
+
+    sym_map: dict[str, sp.Basic] = {name: _mk_sym(name) for name in predictors}
+    tgt_sym = _mk_sym(target_name)
     sym_map[target_name] = tgt_sym
     hroch_loc = sympy_locals_for_hroch(len(predictors))
     for i, name in enumerate(predictors):
@@ -154,26 +200,47 @@ def _check_pisr_structural(
     try:
         with sympy_timeout(5):
             pred_expr = _round_sympy_floats(sp.sympify(pred_str, locals=hroch_loc))
+            if sp.count_ops(pred_expr) > 60:
+                return False
             if const_subs:
                 pred_expr = pred_expr.subs(const_subs)
+            pred_expr = sp.powdenest(sp.expand_log(pred_expr, force=True), force=True)
     except Exception:
-        return False, bool(nmse_score < 1e-10)
+        return False
+
+    def _is_zero_residual(res: sp.Basic) -> bool:
+        if res == 0:
+            return True
+        if res.is_number:
+            try:
+                return abs(complex(res.evalf())) < 1e-4
+            except Exception:
+                return False
+        return False
 
     for ref_txt in ref_variants[:3]:
         try:
             with sympy_timeout(5):
-                ref_expr = _round_sympy_floats(sp.sympify(ref_txt, locals=sym_map))
+                ref_raw = sp.sympify(ref_txt, locals=sym_map)
                 if const_subs:
-                    ref_expr = ref_expr.subs(const_subs)
+                    ref_raw = ref_raw.subs(const_subs)
+                ref_expr = _round_sympy_floats(_eval_symbolic_constants(ref_raw))
                 if tgt_sym in ref_expr.free_symbols:
-                    residual = sp.simplify(_round_sympy_floats(ref_expr.subs(tgt_sym, pred_expr)), ratio=1)
+                    subbed = ref_expr.subs(tgt_sym, pred_expr)
                 else:
-                    residual = sp.simplify(_round_sympy_floats(pred_expr - ref_expr), ratio=1)
-                if residual == 0 or (residual.is_number and abs(complex(residual)) < 1e-4):
-                    return True, True
+                    subbed = pred_expr - ref_expr
+                subbed = sp.powdenest(sp.powsimp(subbed, force=True), force=True)
+                residual = sp.simplify(_round_sympy_floats(_eval_symbolic_constants(subbed)), ratio=1)
+                if _is_zero_residual(residual):
+                    return True
+                # Fallback: check combined rational form for exact algebraic cancellation.
+                if isinstance(residual, sp.Add):
+                    residual2 = sp.simplify(_round_sympy_floats(sp.cancel(sp.together(residual))), ratio=1)
+                    if _is_zero_residual(residual2):
+                        return True
         except Exception:
             continue
-    return False, bool(nmse_score < 1e-10)
+    return False
 
 
 def eval_pisr_task(
@@ -227,8 +294,12 @@ def eval_pisr_task(
                 reg.fit(X_fit, y_fit)
                 fit_s = time.perf_counter() - t0
 
-                # Blind candidate selection on `rank` split (exact PISR protocol)
+                # Blind candidate selection on `rank` split (exact PISR protocol).
+                # Tie-break numerically exact models (<= 1e-12 * var_rank) in favor of simpler ASTs.
+                var_rank = float(np.var(y_rank))
+                rank_floor = 1e-12 * var_rank if var_rank > 1e-18 else 0.0
                 best_idx = None
+                best_rank_eff = float("inf")
                 best_rank_mse = float("inf")
                 front = getattr(reg, "pareto_front_", []) or []
                 for idx, _m_obj in enumerate(front):
@@ -236,7 +307,9 @@ def eval_pisr_task(
                         pr = np.asarray(reg.predict(X_rank, model_index=idx), dtype=np.float64).ravel()
                         if pr.shape == y_rank.shape and np.all(np.isfinite(pr)):
                             mse = float(np.mean((y_rank - pr) ** 2))
-                            if mse < best_rank_mse:
+                            eff = max(mse, rank_floor)
+                            if eff < best_rank_eff:
+                                best_rank_eff = eff
                                 best_rank_mse = mse
                                 best_idx = idx
                     except Exception:
@@ -247,7 +320,6 @@ def eval_pisr_task(
                     yp_score = np.asarray(reg.predict(X_score, model_index=best_idx), dtype=np.float64).ravel()
                     sexpr = chosen.format_equation(predictors)
                     ast_len = int(chosen.ast_length)
-                    var_rank = float(np.var(y_rank))
                     r2_rank = 1.0 - best_rank_mse / max(var_rank, 1e-18)
                 else:
                     yp_score = np.asarray(reg.predict(X_score), dtype=np.float64).ravel()
@@ -278,10 +350,19 @@ def eval_pisr_task(
         for j in range(len(predictors))
         if len(X_fit) > 0 and float(np.std(X_fit[:, j])) < 1e-12
     }
-    sym_exact, struct_rec = _check_pisr_structural(
-        sexpr, target, predictors, const_predictors, task["ref_variants"], nmse_score
+    positive_vars: set[str] = set()
+    for j, name in enumerate(predictors):
+        if len(X_fit) > 0 and float(np.min(X_fit[:, j])) > 0.0 and float(np.min(X_score[:, j])) > 0.0:
+            positive_vars.add(name)
+    if len(y_fit) > 0 and float(np.min(y_fit)) > 0.0 and float(np.min(y_score)) > 0.0:
+        positive_vars.add(target)
+
+    sym_exact = _check_pisr_structural(
+        sexpr, target, predictors, const_predictors, positive_vars, task["ref_variants"], nmse_score
     )
-    joint_rec = int(bool(numerical_rec) and bool(struct_rec))
+    exact_numeric = int(np.isfinite(nmse_score) and nmse_score < 1e-10)
+    # Honest unblended metrics: structural_recovery == pure SymPy symbolic exactness (no numeric fallback).
+    joint_rec = int(bool(numerical_rec) and bool(sym_exact))
 
     return {
         "suite": "pisr",
@@ -296,11 +377,13 @@ def eval_pisr_task(
         "r2_rank": r2_rank,
         "nmse_score": nmse_score,
         "numerical_recovery": numerical_rec,
+        "exact_numeric": exact_numeric,
         "symbolic_exact": int(sym_exact),
-        "structural_recovery": int(struct_rec),
+        "structural_recovery": int(sym_exact),
         "joint_recovery": joint_rec,
         "ast_length": ast_len,
-        "equation": sexpr[:200],
+        "source_expression": task.get("source_expression", ""),
+        "equation": sexpr,
         "error": err,
         **m,
     }

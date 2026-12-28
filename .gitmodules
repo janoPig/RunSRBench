@@ -1,0 +1,16 @@
+[submodule "upstream/srbench"]
+	path = upstream/srbench
+	url = https://github.com/janoPig/srbench.git
+	branch = git_workflow
+[submodule "upstream/llm-srbench"]
+	path = upstream/llm-srbench
+	url = https://github.com/deep-symbolic-mathematics/llm-srbench.git
+[submodule "upstream/pisr"]
+	path = upstream/pisr
+	url = https://github.com/ChenxiHeCam/Physics_Informed_Symbolic_Regression.git
+[submodule "upstream/srsd-benchmark"]
+	path = upstream/srsd-benchmark
+	url = https://github.com/omron-sinicx/srsd-benchmark.git
+[submodule "upstream/odeformer"]
+	path = upstream/odeformer
+	url = https://github.com/sdascoli/odeformer.git

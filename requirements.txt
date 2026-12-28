@@ -11,6 +11,7 @@ tqdm>=4.66
 pmlb>=1.0.1.post3
 datasets>=2.18
 huggingface_hub>=0.23
+h5py>=3.10
 matplotlib>=3.8
 seaborn>=0.13
 tabulate>=0.9

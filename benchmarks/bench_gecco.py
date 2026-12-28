@@ -1,6 +1,6 @@
 """GECCO 2022/2023 SRBench Competition Benchmark (Synthetic Track + 5-Property Stress Diagnostics).
 
-Downloads the official SRBench Competition 2023 Zenodo archive (zenodo.org/records/8283431)
+Downloads the official SRBench Competition 2023 Zenodo archive (zenodo.org/records/8283005)
 when available and evaluates HROCH2 vs Ridge/RF/HistGB, plus a dedicated 5-axis GECCO synthetic
 diagnostic suite (Rediscovery, Feature Selection, Extrapolation, Local Optima, Noise Robustness).
 """
@@ -36,7 +36,7 @@ from benchmarks.common import (
     shard_items,
 )
 
-GECCO_ZENODO_URL = "https://zenodo.org/records/8283431/files/srbench-competition-2023.zip?download=1"
+GECCO_ZENODO_URL = "https://zenodo.org/records/8283005/files/srbench-competition-2023.zip?download=1"
 
 
 def discover_gecco_zenodo_cases(gecco_cache: Path) -> list[tuple[str, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
@@ -196,7 +196,7 @@ def eval_gecco_case(
                 "n_features": int(X_tr.shape[1]),
                 "fit_time_s": fit_s,
                 "ast_length": int(est.best_model_.ast_length) if hasattr(est, "best_model_") else float("nan"),
-                "equation": str(est.equation_)[:200] if hasattr(est, "equation_") else "",
+                "equation": str(est.equation_) if hasattr(est, "equation_") else "",
                 **m,
             }
         )

@@ -13,6 +13,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import OneHotEncoder
 from sklearn.tree import DecisionTreeClassifier
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,9 +46,11 @@ def load_monk(idx: int, cache_dir: Path) -> tuple[np.ndarray, np.ndarray, np.nda
 
     X_tr_df, y_tr = _parse(tr_p)
     X_te_df, y_te = _parse(te_p)
-    all_df = pd.concat([X_tr_df, X_te_df], ignore_index=True)
-    enc = pd.get_dummies(all_df.astype(str), dtype=float).to_numpy(dtype=np.float64)
-    return enc[: len(y_tr)], y_tr, enc[len(y_tr) :], y_te
+    # Leakage-free one-hot encoding fitted strictly on official MONK train split.
+    ohe = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
+    X_tr = ohe.fit_transform(X_tr_df.astype(str)).astype(np.float64)
+    X_te = ohe.transform(X_te_df.astype(str)).astype(np.float64)
+    return X_tr, y_tr, X_te, y_te
 
 
 def make_synthetic_boolean_cases() -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
@@ -153,7 +156,7 @@ def eval_boolean_task(
                 "n_features": int(X_tr.shape[1]),
                 "fit_time_s": fit_s,
                 "ast_length": int(est.best_model_.ast_length) if hasattr(est, "best_model_") else float("nan"),
-                "equation": str(est.equation_)[:200] if hasattr(est, "equation_") else "",
+                "equation": str(est.equation_) if hasattr(est, "equation_") else "",
                 **m,
             }
         )

@@ -126,23 +126,43 @@ def sample_problem(prob: SRProblem, seed: int) -> tuple[np.ndarray, np.ndarray, 
     return X_tr, y_tr, X_te, y_te
 
 
+def _round_classic_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
+    repl: dict[sp.Basic, sp.Basic] = {}
+    for atom in sp.preorder_traversal(expr):
+        if isinstance(atom, sp.Float):
+            val = float(atom)
+            if not np.isfinite(val):
+                continue
+            if abs(val) < 1e-12:
+                repl[atom] = sp.Integer(0)
+            else:
+                nearest = round(val)
+                if abs(nearest) <= 10 and abs(val - nearest) <= 1e-4 * max(1.0, abs(nearest)):
+                    repl[atom] = sp.Integer(int(nearest))
+                else:
+                    repl[atom] = sp.Float(f"{val:.{sig_digits}g}", sig_digits)
+    return expr.xreplace(repl) if repl else expr
+
+
 def check_symbolic_exact(pred_expr_str: str, gt_expr_str: str, n_vars: int, nmse: float) -> bool:
-    """Check strict symbolic equivalence via SymPy with a hard timeout guard."""
+    """Check strict SymPy symbolic equivalence with hard timeout & anti-bloat guard (NO numeric fallback)."""
     if not np.isfinite(nmse) or nmse > 1e-6:
         return False
-    if nmse < 1e-10:
-        return True
-    if len(pred_expr_str) > 500:
+    if not pred_expr_str or len(pred_expr_str) > 500:
         return False
     try:
         locals_map = sympy_locals_for_hroch(n_vars)
         with sympy_timeout(5):
             gt = sp.sympify(gt_expr_str, locals=locals_map)
             pr = sp.sympify(pred_expr_str, locals=locals_map)
-            diff = sp.simplify(pr - gt, ratio=1)
+            if sp.count_ops(pr) > 60:
+                return False
+            gt_r = _round_classic_floats(gt.subs({sp.pi: sp.Float(float(sp.pi.evalf()), 15), sp.E: sp.Float(float(sp.E.evalf()), 15)}))
+            pr_r = _round_classic_floats(pr.subs({sp.pi: sp.Float(float(sp.pi.evalf()), 15), sp.E: sp.Float(float(sp.E.evalf()), 15)}))
+            diff = sp.simplify(sp.powdenest(pr_r - gt_r, force=True), ratio=1)
             if diff == 0:
                 return True
-            if diff.is_number and abs(complex(diff)) < 1e-6:
+            if diff.is_number and abs(complex(diff)) < 1e-4:
                 return True
     except Exception:
         return False
@@ -193,7 +213,7 @@ def eval_problem(
         "exact_recovery": int(exact),
         "ast_length": int(reg.best_model_.ast_length),
         "gt_equation": prob.expr_str,
-        "equation": sexpr[:200],
+        "equation": sexpr,
         **m,
     }
 

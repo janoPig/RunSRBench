@@ -144,7 +144,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
 
       - name: Download PMLB datasets
         if: steps.cache-pmlb.outputs.cache-hit != 'true'
@@ -157,13 +157,13 @@ jobs:
           mv "${RUNNER_TEMP}/pmlb_master" "${CACHE_ROOT}/pmlb"
           rm -f "${RUNNER_TEMP}/pmlb_master.zip"
 
-      - name: Clone SRBench and build public venv
+      - name: Initialize pinned SRBench submodule and build public venv
         if: steps.cache-base.outputs.cache-hit != 'true'
         run: |
           mkdir -p "${CACHE_ROOT}"
           rm -rf "${CACHE_ROOT}/srbench" "${CACHE_ROOT}/venv"
-          git clone --branch git_workflow --depth 1 \
-            https://github.com/janoPig/srbench.git "${CACHE_ROOT}/srbench"
+          git submodule update --init --depth 1 upstream/srbench
+          cp -a upstream/srbench "${CACHE_ROOT}/srbench"
           python -m venv "${CACHE_ROOT}/venv"
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
@@ -201,7 +201,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
           fail-on-cache-miss: true
 
       - name: Prepare SRBench methods and patches
@@ -272,7 +272,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
           fail-on-cache-miss: true
 
       - name: Prepare SRBench patches
@@ -358,7 +358,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
           fail-on-cache-miss: true
 
       - name: Prepare SRBench methods and patches
@@ -447,7 +447,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
           fail-on-cache-miss: true
 
       - name: Prepare SRBench patches
@@ -528,7 +528,7 @@ jobs:
           path: |
             ${{ env.CACHE_ROOT }}/srbench
             ${{ env.CACHE_ROOT }}/venv
-          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          key: srbench-base-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt', '.gitmodules') }}
           fail-on-cache-miss: true
 
       - name: Prepare SRBench patches

@@ -130,6 +130,22 @@ jobs:
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
+      - name: Cache SRSD-Feynman datasets
+        id: cache-srsd
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srsd
+          key: srsd-${{ env.CACHE_VERSION }}
+
+      - name: Prefetch SRSD-Feynman datasets from Hugging Face
+        if: steps.cache-srsd.outputs.cache-hit != 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srsd.py \
+            --cache-dir "${CACHE_ROOT}/srsd" \
+            --prefetch-only
+
   run:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -139,6 +155,8 @@ jobs:
         shard: ${{ fromJSON(needs.prepare.outputs.shard_list) }}
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize pinned upstream/srsd-benchmark submodule
+        run: git submodule update --init --depth 1 upstream/srsd-benchmark
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -147,6 +165,11 @@ jobs:
         with:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srsd
+          key: srsd-${{ env.CACHE_VERSION }}
           fail-on-cache-miss: true
       - name: Install target regressor
         env:
@@ -164,7 +187,7 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srsd.py \
-            --cache-dir "${RUNNER_TEMP}/srsd_cache" \
+            --cache-dir "${CACHE_ROOT}/srsd" \
             --time-limit "${{ inputs.time_limit }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare.outputs.num_shards }}" \
@@ -183,6 +206,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize pinned upstream/srsd-benchmark submodule
+        run: git submodule update --init --depth 1 upstream/srsd-benchmark
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -204,6 +229,8 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
+          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
+          cp BENCHMARK_AUDIT.md "${RUNNER_TEMP}/report/BENCHMARK_AUDIT.md"
       - uses: actions/upload-artifact@v4
         with:
           name: report_srsd_${{ needs.prepare.outputs.time_label }}

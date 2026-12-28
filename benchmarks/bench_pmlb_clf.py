@@ -32,6 +32,8 @@ def discover_pmlb_classification(
     max_classes: int = 10,
     min_samples: int = 40,
 ) -> list[tuple[str, Path, int]]:
+    if (pmlb_datasets_dir / "datasets").is_dir():
+        pmlb_datasets_dir = pmlb_datasets_dir / "datasets"
     out: list[tuple[str, Path, int]] = []
     for ds_dir in sorted(pmlb_datasets_dir.iterdir()):
         if not ds_dir.is_dir():
@@ -182,7 +184,7 @@ def eval_pmlb_dataset(
                 "imbalance_ratio": round(imbalance_ratio, 2),
                 "fit_time_s": fit_s,
                 "ast_length": ast_len,
-                "equation": eq[:200],
+                "equation": eq,
                 "error": err,
                 **m,
             }
@@ -208,6 +210,11 @@ def main() -> int:
     time_sec, time_label = parse_time_limit(args.time_limit)
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     datasets = discover_pmlb_classification(args.pmlb_dir)
+    if not datasets:
+        raise RuntimeError(
+            f"No PMLB classification datasets found in '{args.pmlb_dir}' "
+            f"(checked for <dataset>/metadata.yaml + <dataset>.tsv.gz)."
+        )
     if args.smoke:
         # Pick 2 binary + 2 multiclass datasets for smoke testing.
         bins = [d for d in datasets if d[2] == 2][:2]

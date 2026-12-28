@@ -93,8 +93,11 @@ def eval_apo_dataset(
 ) -> dict | None:
     from hroch2 import SymbolicRegressor
 
-    tsv_gz = pmlb_dir / ds_name / f"{ds_name}.tsv.gz"
+    tsv_gz = pmlb_dir / "datasets" / ds_name / f"{ds_name}.tsv.gz"
     if not tsv_gz.is_file():
+        tsv_gz = pmlb_dir / ds_name / f"{ds_name}.tsv.gz"
+    if not tsv_gz.is_file():
+        print(f"[apo] WARNING: PMLB dataset '{ds_name}' not found under {pmlb_dir}")
         return None
     df = pd.read_csv(tsv_gz, sep="\t", compression="gzip")
     target_col = "target" if "target" in df.columns else df.columns[-1]
@@ -139,7 +142,8 @@ def eval_apo_dataset(
         "n_features": int(X_raw.shape[1]),
         "full_time_s": full_time,
         "best_ast_length": int(reg_full.best_model_.ast_length),
-        "best_equation": str(reg_full.equation_)[:200],
+        "best_equation": str(reg_full.equation_),
+        "equation": str(reg_full.equation_),
     }
     for L in LENGTH_THRESHOLDS:
         best_l = max((r for ast_l, r in front_r2 if ast_l <= L), default=0.0)
@@ -184,6 +188,8 @@ def main() -> int:
     extra = load_extra_params()
     time_sec, time_label = parse_time_limit(args.time_limit)
     datasets, ceilings = load_apo_ceilings(args.apo_cache)
+    if not datasets:
+        raise RuntimeError(f"No APOFront ceiling CSVs found/downloaded in '{args.apo_cache}'.")
     if args.smoke:
         datasets = datasets[:3]
     datasets = shard_items(datasets, args.shard, args.num_shards)
@@ -196,6 +202,10 @@ def main() -> int:
         for ds in datasets
     )
     records = [r for r in results if r is not None]
+    if datasets and not records:
+        raise RuntimeError(
+            f"All {len(datasets)} APO datasets were missing from PMLB dir '{args.pmlb_dir}'."
+        )
     save_records(records, args.out)
     return 0
 
