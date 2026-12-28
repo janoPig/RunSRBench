@@ -18,6 +18,7 @@ https://huggingface.co/datasets/nnheui/llm-srbench and set HF_TOKEN in the envir
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -43,6 +44,40 @@ from benchmarks.common import (
     sympy_locals_for_hroch,
     sympy_timeout,
 )
+
+# Import official upstream metric function from pinned submodule upstream/llm-srbench/bench/pipelines.py.
+UPSTREAM_LLMSR_DIR = ROOT / "upstream" / "llm-srbench"
+_UPSTREAM_METRICS_FN = None
+if (UPSTREAM_LLMSR_DIR / "bench" / "pipelines.py").is_file():
+    if str(UPSTREAM_LLMSR_DIR) not in sys.path:
+        sys.path.insert(0, str(UPSTREAM_LLMSR_DIR))
+    try:
+        from bench.pipelines import compute_output_base_metrics as _UPSTREAM_METRICS_FN
+    except Exception:
+        _UPSTREAM_METRICS_FN = None
+
+
+def compute_llmsr_base_metrics(y_pred: np.ndarray, y_true: np.ndarray) -> dict[str, float]:
+    """Compute official LLM-SRBench base metrics via upstream/llm-srbench/bench/pipelines.py."""
+    yp = np.asarray(y_pred, dtype=np.float64).ravel()
+    yt = np.asarray(y_true, dtype=np.float64).ravel()
+    if _UPSTREAM_METRICS_FN is not None:
+        # Upstream compute_output_base_metrics filters NaNs; map +/-inf to NaN first so it never overflows.
+        yp_safe = np.where(np.isfinite(yp), yp, np.nan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw = _UPSTREAM_METRICS_FN(yp_safe, yt)
+        return {k: float(v) for k, v in raw.items()}
+    # Fallback only when upstream/llm-srbench submodule is not checked out.
+    ok = np.isfinite(yp) & np.isfinite(yt)
+    if not np.any(ok):
+        return {"mse": float("nan"), "nmse": float("nan"), "r2": float("nan"), "kdt": float("nan"), "mape": float("nan"), "num_valid_points": 0.0}
+    yp_ok, yt_ok = yp[ok], yt[ok]
+    mse = float(np.mean((yt_ok - yp_ok) ** 2))
+    var = float(np.var(yt_ok))
+    nmse = mse / var if var > 0.0 else float("nan")
+    r2 = 1.0 - nmse if np.isfinite(nmse) else float("nan")
+    return {"mse": mse, "nmse": nmse, "r2": r2, "kdt": float("nan"), "mape": float("nan"), "num_valid_points": float(len(yp_ok))}
 
 REPO_ID = "nnheui/llm-srbench"
 LLMSR_SPLITS = (
@@ -595,21 +630,27 @@ def eval_llmsr_problem(
         err = f"{type(exc).__name__}: {exc}"
 
     yp_id_clean = np.where(np.isfinite(yp_id), yp_id, float(np.nanmean(y_id)))
-    m_id = regression_metrics(y_id, yp_id_clean)
-    nmse_id = float(np.mean((y_id - yp_id_clean) ** 2) / max(float(np.var(y_id)), 1e-18))
+    up_id = compute_llmsr_base_metrics(yp_id_clean, y_id)
+    nmse_id = float(up_id["nmse"]) if np.isfinite(up_id["nmse"]) else float(
+        np.mean((y_id - yp_id_clean) ** 2) / max(float(np.var(y_id)), 1e-18)
+    )
+    r2_id = float(up_id["r2"]) if np.isfinite(up_id["r2"]) else regression_metrics(y_id, yp_id_clean)["r2"]
     id_acc_01 = _acc_tau(y_id, yp_id, 0.1)
     id_acc_001 = _acc_tau(y_id, yp_id, 0.01)
     id_acc_0001 = _acc_tau(y_id, yp_id, 0.001)
 
     if X_ood is not None and y_ood is not None and yp_ood is not None:
         yp_ood_clean = np.where(np.isfinite(yp_ood), yp_ood, float(np.nanmean(y_ood)))
-        m_ood = regression_metrics(y_ood, yp_ood_clean)
-        nmse_ood = float(np.mean((y_ood - yp_ood_clean) ** 2) / max(float(np.var(y_ood)), 1e-18))
-        r2_ood = m_ood["r2"]
+        up_ood = compute_llmsr_base_metrics(yp_ood_clean, y_ood)
+        nmse_ood = float(up_ood["nmse"]) if np.isfinite(up_ood["nmse"]) else float(
+            np.mean((y_ood - yp_ood_clean) ** 2) / max(float(np.var(y_ood)), 1e-18)
+        )
+        r2_ood = float(up_ood["r2"]) if np.isfinite(up_ood["r2"]) else regression_metrics(y_ood, yp_ood_clean)["r2"]
         ood_acc_01 = _acc_tau(y_ood, yp_ood, 0.1)
         ood_acc_001 = _acc_tau(y_ood, yp_ood, 0.01)
         ood_acc_0001 = _acc_tau(y_ood, yp_ood, 0.001)
     else:
+        up_ood = None
         nmse_ood = float("nan")
         r2_ood = float("nan")
         ood_acc_01 = np.nan
@@ -628,22 +669,66 @@ def eval_llmsr_problem(
         "fit_time_s": fit_s,
         "sym_exact": sym_exact,
         "sym_acc": sym_acc,
-        "id_r2": m_id["r2"],
+        "id_r2": r2_id,
         "id_nmse": nmse_id,
+        "id_kdt": float(up_id.get("kdt", float("nan"))),
         "id_acc_01": id_acc_01,
         "id_acc_001": id_acc_001,
         "id_acc_0001": id_acc_0001,
         "id_nmse_1e4": int(np.isfinite(nmse_id) and nmse_id < 1e-4),
         "ood_r2": r2_ood,
         "ood_nmse": nmse_ood,
+        "ood_kdt": float(up_ood.get("kdt", float("nan"))) if up_ood is not None else float("nan"),
         "ood_acc_01": ood_acc_01,
         "ood_acc_001": ood_acc_001,
         "ood_acc_0001": ood_acc_0001,
         "ast_length": ast_len,
-        "gt_equation": prob["gt_equation"][:200],
-        "equation": eq_str[:200],
+        "upstream_metrics": int(_UPSTREAM_METRICS_FN is not None),
+        "gt_equation": prob["gt_equation"],
+        "equation": eq_str,
         "error": err,
     }
+
+
+def _export_upstream_jsonl(records: list[dict], jsonl_path: Path) -> None:
+    """Export untruncated results in upstream/llm-srbench EvaluationPipeline JSONL schema."""
+    jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+    with jsonl_path.open("w", encoding="utf-8") as fh:
+        for r in records:
+            payload = {
+                "equation_id": r["dataset"],
+                "split": r["split"],
+                "gt_equation": r["gt_equation"],
+                "eval_results": [
+                    {
+                        "search_time": r["fit_time_s"],
+                        "discovered_equation": r["equation"],
+                        "id_metrics": {
+                            "nmse": r["id_nmse"],
+                            "r2": r["id_r2"],
+                            "kdt": r.get("id_kdt"),
+                            "acc_01": r["id_acc_01"],
+                            "acc_001": r["id_acc_001"],
+                            "acc_0001": r["id_acc_0001"],
+                        },
+                        "ood_metrics": (
+                            {
+                                "nmse": r["ood_nmse"],
+                                "r2": r["ood_r2"],
+                                "kdt": r.get("ood_kdt"),
+                                "acc_01": r["ood_acc_01"],
+                            }
+                            if np.isfinite(r["ood_nmse"])
+                            else None
+                        ),
+                        "sym_exact_sympy": r["sym_exact"],
+                        "sym_acc_sympy_proxy": r["sym_acc"],
+                        "ast_length": r["ast_length"],
+                        "error": r["error"],
+                    }
+                ],
+            }
+            fh.write(json.dumps(payload, allow_nan=True) + "\n")
 
 
 def main() -> int:
@@ -698,6 +783,7 @@ def main() -> int:
         for p in problems
     )
     save_records(records, args.out)
+    _export_upstream_jsonl(records, args.out.with_suffix(".jsonl"))
     return 0
 
 

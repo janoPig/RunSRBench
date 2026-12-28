@@ -46,6 +46,7 @@ PISR_RAW_BASE = (
     "https://raw.githubusercontent.com/ChenxiHeCam/"
     "Physics_Informed_Symbolic_Regression/main/benchmarks/pisr-1330"
 )
+UPSTREAM_PISR_DATA_DIR = ROOT / "upstream" / "pisr" / "benchmarks" / "pisr-1330"
 OFFICIAL_SEEDS = (11, 23, 37)
 
 
@@ -59,15 +60,26 @@ def _read_jsonl_gz(path: Path) -> list[dict]:
     return records
 
 
-def load_pisr_tasks(cache_dir: Path, subset_filter: str = "all") -> list[dict]:
-    """Download and join official PISR-1330 fit/rank, score, and reference JSONL archives."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    p_in = safe_download(f"{PISR_RAW_BASE}/inputs/fit_rank.jsonl.gz", cache_dir / "fit_rank.jsonl.gz")
-    p_sc = safe_download(f"{PISR_RAW_BASE}/assessment/score.jsonl.gz", cache_dir / "score.jsonl.gz")
-    p_rf = safe_download(
-        f"{PISR_RAW_BASE}/assessment/reference_register.jsonl.gz",
-        cache_dir / "reference_register.jsonl.gz",
-    )
+def load_pisr_tasks(cache_dir: Path | None = None, subset_filter: str = "all") -> list[dict]:
+    """Load official PISR-1330 fit/rank, score, and reference JSONL archives.
+
+    Prefers the pinned upstream git submodule (`upstream/pisr/benchmarks/pisr-1330`),
+    falling back to `cache_dir` (downloading only if absent).
+    """
+    up_in = UPSTREAM_PISR_DATA_DIR / "inputs" / "fit_rank.jsonl.gz"
+    up_sc = UPSTREAM_PISR_DATA_DIR / "assessment" / "score.jsonl.gz"
+    up_rf = UPSTREAM_PISR_DATA_DIR / "assessment" / "reference_register.jsonl.gz"
+    if up_in.is_file() and up_sc.is_file() and up_rf.is_file():
+        p_in, p_sc, p_rf = up_in, up_sc, up_rf
+    else:
+        cdir = cache_dir if cache_dir is not None else Path("pisr_cache")
+        cdir.mkdir(parents=True, exist_ok=True)
+        p_in = safe_download(f"{PISR_RAW_BASE}/inputs/fit_rank.jsonl.gz", cdir / "fit_rank.jsonl.gz")
+        p_sc = safe_download(f"{PISR_RAW_BASE}/assessment/score.jsonl.gz", cdir / "score.jsonl.gz")
+        p_rf = safe_download(
+            f"{PISR_RAW_BASE}/assessment/reference_register.jsonl.gz",
+            cdir / "reference_register.jsonl.gz",
+        )
 
     inputs = _read_jsonl_gz(p_in)
     scores = {r["law_id"]: r for r in _read_jsonl_gz(p_sc)}
@@ -164,12 +176,12 @@ def _check_pisr_structural(
     positive_vars: set[str],
     ref_variants: list[str],
     nmse_score: float,
-) -> tuple[bool, bool]:
-    """Return (symbolic_exact, structural_match) checking F(target=pred, predictors) == 0."""
+) -> bool:
+    """Return strict SymPy symbolic exactness checking F(target=pred, predictors) == 0 (NO numeric fallback)."""
     if not np.isfinite(nmse_score) or nmse_score > 1e-3:
-        return False, False
+        return False
     if not pred_str or len(pred_str) > 500 or not ref_variants:
-        return False, bool(nmse_score < 1e-10)
+        return False
 
     def _mk_sym(name: str) -> sp.Symbol:
         if name in positive_vars:
@@ -188,11 +200,13 @@ def _check_pisr_structural(
     try:
         with sympy_timeout(5):
             pred_expr = _round_sympy_floats(sp.sympify(pred_str, locals=hroch_loc))
+            if sp.count_ops(pred_expr) > 60:
+                return False
             if const_subs:
                 pred_expr = pred_expr.subs(const_subs)
             pred_expr = sp.powdenest(sp.expand_log(pred_expr, force=True), force=True)
     except Exception:
-        return False, bool(nmse_score < 1e-10)
+        return False
 
     def _is_zero_residual(res: sp.Basic) -> bool:
         if res == 0:
@@ -218,15 +232,15 @@ def _check_pisr_structural(
                 subbed = sp.powdenest(sp.powsimp(subbed, force=True), force=True)
                 residual = sp.simplify(_round_sympy_floats(_eval_symbolic_constants(subbed)), ratio=1)
                 if _is_zero_residual(residual):
-                    return True, True
-                # Fallback: check ratio == 1 for multiplicative constant/power identities (e.g. 2*pi, sqrt(x)).
+                    return True
+                # Fallback: check combined rational form for exact algebraic cancellation.
                 if isinstance(residual, sp.Add):
                     residual2 = sp.simplify(_round_sympy_floats(sp.cancel(sp.together(residual))), ratio=1)
                     if _is_zero_residual(residual2):
-                        return True, True
+                        return True
         except Exception:
             continue
-    return False, bool(nmse_score < 1e-10)
+    return False
 
 
 def eval_pisr_task(
@@ -343,10 +357,12 @@ def eval_pisr_task(
     if len(y_fit) > 0 and float(np.min(y_fit)) > 0.0 and float(np.min(y_score)) > 0.0:
         positive_vars.add(target)
 
-    sym_exact, struct_rec = _check_pisr_structural(
+    sym_exact = _check_pisr_structural(
         sexpr, target, predictors, const_predictors, positive_vars, task["ref_variants"], nmse_score
     )
-    joint_rec = int(bool(numerical_rec) and bool(struct_rec))
+    exact_numeric = int(np.isfinite(nmse_score) and nmse_score < 1e-10)
+    # Honest unblended metrics: structural_recovery == pure SymPy symbolic exactness (no numeric fallback).
+    joint_rec = int(bool(numerical_rec) and bool(sym_exact))
 
     return {
         "suite": "pisr",
@@ -361,11 +377,13 @@ def eval_pisr_task(
         "r2_rank": r2_rank,
         "nmse_score": nmse_score,
         "numerical_recovery": numerical_rec,
+        "exact_numeric": exact_numeric,
         "symbolic_exact": int(sym_exact),
-        "structural_recovery": int(struct_rec),
+        "structural_recovery": int(sym_exact),
         "joint_recovery": joint_rec,
         "ast_length": ast_len,
-        "equation": sexpr[:200],
+        "source_expression": task.get("source_expression", ""),
+        "equation": sexpr,
         "error": err,
         **m,
     }

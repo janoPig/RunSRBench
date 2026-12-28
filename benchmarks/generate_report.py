@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from benchmarks.audit import (
+    collect_provenance,
+    render_provenance_markdown,
+    write_audit_samples,
+    write_manifest,
+)
 from benchmarks.common import fmt_num, md_table
 from benchmarks.literature_baselines import (
     CLASSIC_SR_PUBLISHED_TABLE,
@@ -983,8 +989,8 @@ def section_llmsrbench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]
             [
                 "Split",
                 "Problems",
-                "SA (%)",
-                "Exact (%)",
+                "SymPy-SA (proxy %)",
+                "SymPy Exact (%)",
                 "ID $\\text{Acc}_{0.1}$",
                 "ID $\\text{Acc}_{0.01}$",
                 "ID $\\text{Acc}_{0.001}$",
@@ -1048,14 +1054,18 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         n_runs = len(sub)
         n_probs = int(sub["law_id"].nunique())
         num_pct = 100.0 * float(sub["numerical_recovery"].mean())
-        str_pct = 100.0 * float(sub["structural_recovery"].mean())
+        ex_num_col = sub["exact_numeric"] if "exact_numeric" in sub.columns else (pd.to_numeric(sub["nmse_score"], errors="coerce") < 1e-10).astype(int)
+        ex_num_pct = 100.0 * float(ex_num_col.mean())
+        sym_col = sub["symbolic_exact"] if "symbolic_exact" in sub.columns else sub["structural_recovery"]
+        sym_pct = 100.0 * float(sym_col.mean())
         jnt_pct = 100.0 * float(sub["joint_recovery"].mean())
         rows.append(
             [
                 label,
                 f"{n_probs} ({n_runs})",
                 f"{num_pct:.1f}% ({int(sub['numerical_recovery'].sum())})",
-                f"{str_pct:.1f}% ({int(sub['structural_recovery'].sum())})",
+                f"{ex_num_pct:.1f}% ({int(ex_num_col.sum())})",
+                f"{sym_pct:.1f}% ({int(sym_col.sum())})",
                 f"{jnt_pct:.1f}% ({int(sub['joint_recovery'].sum())})",
                 fmt_num(sub["r2_zero"].median(), 4),
                 fmt_num(sub["ast_length"].median(), 1),
@@ -1063,7 +1073,8 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
             ]
         )
         plot_rows.append({"Subset": label, "Metric": "Numerical (R²>0.99)", "Rate (%)": num_pct})
-        plot_rows.append({"Subset": label, "Metric": "Joint Recovery", "Rate (%)": jnt_pct})
+        plot_rows.append({"Subset": label, "Metric": "Exact Numeric (NMSE<1e-10)", "Rate (%)": ex_num_pct})
+        plot_rows.append({"Subset": label, "Metric": "Symbolic Exact (SymPy)", "Rate (%)": sym_pct})
 
     if plot_rows:
         fig, ax = plt.subplots(figsize=(8.5, 4.2))
@@ -1074,27 +1085,28 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         _save_fig(fig, fig_dir / "pisr_recovery.png")
 
     num_all = 100.0 * float(df["numerical_recovery"].mean())
+    sym_all = 100.0 * float((df["symbolic_exact"] if "symbolic_exact" in df.columns else df["structural_recovery"]).mean())
     jnt_all = 100.0 * float(df["joint_recovery"].mean())
     p797 = df[df["subset"] == "physics797"]
     p797_txt = f", Core797 Num={100.0 * float(p797['numerical_recovery'].mean()):.1f}%" if len(p797) else ""
     exec_row = [
         "PISR-1330 (Physics & Cross-Domain)",
         f"{int(df['law_id'].nunique())} ({len(df)} runs)",
-        f"Num={num_all:.1f}%, Joint={jnt_all:.1f}%{p797_txt}",
+        f"Num={num_all:.1f}%, SymExact={sym_all:.1f}%, Joint={jnt_all:.1f}%{p797_txt}",
         "PISR: 55.7% Num / 47.2% Joint; PySR(797): 75.7% / 63.8%",
         fmt_num(df["ast_length"].median(), 1),
     ]
     lines = [
         "## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression",
         "",
-        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Numerical recovery requires held-out $R^2 > 0.99$ (exact match for constant targets).",
+        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Numerical recovery requires held-out $R^2 > 0.99$; Symbolic Exact is pure SymPy $F(y,x)=0$ with zero numeric fallback.",
         "",
         "![PISR-1330 Recovery](figs/pisr_recovery.png)",
         "",
         md_table(
-            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Structural", "Joint Recovery", "Med R²", "Med AST", "Med Time (s)"],
+            ["Collection", "Problems (Runs)", "Numerical (R²>0.99)", "Exact Numeric (NMSE<1e-10)", "Symbolic Exact (SymPy)", "Joint (Num & Sym)", "Med R²", "Med AST", "Med Time (s)"],
             rows,
-            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
         "### Published Literature Reference on PISR-1330 (Official Repository Table)",
@@ -1472,6 +1484,11 @@ def main() -> int:
         exec_rows.append(exec_row)
         used_cites.extend(suite_citations.get(key, []))
 
+    manifest = collect_provenance(suites, label=args.label)
+    write_manifest(manifest, args.out_dir / "manifest.json")
+    write_audit_samples(suites, args.out_dir / "audit_samples.md")
+    provenance_md = render_provenance_markdown(manifest)
+
     eq_showcase_md = render_sample_equations(suites)
     bib_md = render_bibliography(used_cites)
 
@@ -1481,6 +1498,7 @@ def main() -> int:
         "",
         f"*Generated: {now} · Suites evaluated: {', '.join(f'`{k}`' for k in suites.keys())}*",
         "",
+        provenance_md,
         "> **Transparency Note**: In-run baselines (`LogReg`, `RidgeCV`, `RandomForest`, `HistGB`, `DecisionTree`, `SINDy_Poly3`, `Spearman`, `MutualInfo`) are executed in the **same workflow run on identical splits and hardware (1 CPU thread per estimator)**. Published literature reference tables below cite peer-reviewed numbers directly from the original and follow-up papers alongside their reported compute budgets.",
         "",
         "## Executive Summary",

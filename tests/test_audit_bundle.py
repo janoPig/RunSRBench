@@ -1,0 +1,137 @@
+"""Contract tests for provenance manifest, audit_samples.md, and Tier badges in generate_report.py."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
+    in_dir = tmp_path / "raw"
+    out_dir = tmp_path / "report"
+    in_dir.mkdir(parents=True)
+
+    # Minimal synthetic PISR (Tier A) + classic_sr (Tier C) rows.
+    long_eq = " + ".join(f"x0*{i}" for i in range(1, 40))  # > 200 chars to verify no truncation.
+    pd.DataFrame(
+        [
+            {
+                "suite": "pisr",
+                "algorithm": "HROCH2_1s",
+                "law_id": "law_pass",
+                "subset": "physics797",
+                "source_cohort": "phys",
+                "collection": "physical_978",
+                "seed": 11,
+                "n_vars": 2,
+                "fit_time_s": 0.4,
+                "r2_rank": 1.0,
+                "nmse_score": 1e-31,
+                "numerical_recovery": 1,
+                "exact_numeric": 1,
+                "symbolic_exact": 1,
+                "structural_recovery": 1,
+                "joint_recovery": 1,
+                "ast_length": 5,
+                "source_expression": "y = 2*x0",
+                "equation": "2*x0",
+                "error": "",
+                "r2": 1.0,
+                "r2_zero": 1.0,
+                "rmse": 0.0,
+                "mae": 0.0,
+                "nmse": 0.0,
+            },
+            {
+                "suite": "pisr",
+                "algorithm": "HROCH2_1s",
+                "law_id": "law_borderline",
+                "subset": "physics797",
+                "source_cohort": "phys",
+                "collection": "physical_978",
+                "seed": 11,
+                "n_vars": 2,
+                "fit_time_s": 0.5,
+                "r2_rank": 0.99999999,
+                "nmse_score": 1e-11,
+                "numerical_recovery": 1,
+                "exact_numeric": 1,
+                "symbolic_exact": 0,
+                "structural_recovery": 0,
+                "joint_recovery": 0,
+                "ast_length": 75,
+                "source_expression": "y = exp(x0)",
+                "equation": long_eq,
+                "error": "",
+                "r2": 0.99999999,
+                "r2_zero": 0.99999999,
+                "rmse": 1e-5,
+                "mae": 1e-5,
+                "nmse": 1e-11,
+            },
+        ]
+    ).to_csv(in_dir / "pisr.csv", index=False)
+
+    pd.DataFrame(
+        [
+            {
+                "suite": "classic_sr",
+                "family": "Nguyen",
+                "dataset": "Nguyen-1",
+                "algorithm": "HROCH2_1s",
+                "seed": 0,
+                "fit_time_s": 0.2,
+                "exact_recovery": 1,
+                "nmse_1e10": 1,
+                "r2": 1.0,
+                "r2_zero": 1.0,
+                "nmse": 0.0,
+                "ast_length": 7,
+                "equation": "x0**3 + x0**2 + x0",
+                "error": "",
+            }
+        ]
+    ).to_csv(in_dir / "classic.csv", index=False)
+
+    rc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "benchmarks" / "generate_report.py"),
+            "--input-dir",
+            str(in_dir),
+            "--out-dir",
+            str(out_dir),
+            "--label",
+            "contract_test",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert rc.returncode == 0, rc.stderr
+
+    report_md = (out_dir / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
+    assert "Tier A" in report_md
+    assert "Tier C" in report_md
+    assert "UNAUDITED" in report_md.upper()
+    assert "Exact Numeric (NMSE<1e-10)" in report_md
+    assert "Symbolic Exact (SymPy)" in report_md
+
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["suites"]["pisr"]["tier"] == "A"
+    assert manifest["suites"]["classic_sr"]["tier"] == "C"
+    assert manifest["suites"]["pisr"]["rows"] == 2
+    assert "upstream/pisr" in manifest["upstream_submodules"]
+
+    audit_md = (out_dir / "audit_samples.md").read_text(encoding="utf-8")
+    assert "law_pass" in audit_md
+    assert "law_borderline" in audit_md
+    assert long_eq in audit_md  # Untruncated!
