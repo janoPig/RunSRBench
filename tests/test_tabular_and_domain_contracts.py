@@ -154,9 +154,9 @@ def test_pmlb_clf_discovery(tmp_path: Path):
 
 
 def test_bench_approx_cloudpickle_main_safe():
-    """Verify eval_approx_task + FUNCTIONS serialize cleanly under cloudpickle when loaded as __main__."""
+    """Verify eval_approx_task + FUNCTIONS serialize cleanly under loky cloudpickle when loaded as __main__."""
     import types
-    import joblib.externals.cloudpickle as cp
+    from joblib.externals.loky.cloudpickle_wrapper import dumps, loads
 
     src = (ROOT / "benchmarks" / "bench_approx.py").read_text(encoding="utf-8")
     src = src.split('if __name__ == "__main__":')[0]
@@ -166,12 +166,13 @@ def test_bench_approx_cloudpickle_main_safe():
     sys.modules["__main__"] = fake_main
     try:
         exec(compile(src, fake_main.__file__, "exec"), fake_main.__dict__)
-        payload = cp.dumps(fake_main.eval_approx_task)
+        # No non-NumPy C ufunc (e.g. scipy.special.erf) may be bound at top-level __main__.
+        assert "erf" not in fake_main.__dict__
+        payload = dumps(fake_main.eval_approx_task)
     finally:
         sys.modules["__main__"] = prev_main
 
-    # Must not depend on attributes of __main__ (which fail to unpickle in loky worker processes).
-    unpickled = cp.loads(payload)
+    unpickled = loads(payload)
     assert callable(unpickled)
     # Also verify FUNC_MAP["erf_m2_2"] evaluates cleanly after round-trip.
     erf_fn = unpickled.__globals__["FUNC_MAP"]["erf_m2_2"]
