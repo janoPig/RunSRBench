@@ -514,9 +514,11 @@ def eval_srsd_task(
         fit_s = time.perf_counter() - t0
         yp_te = reg.predict(X_te)
 
-    m = regression_metrics(y_te, yp_te)
+    y_tr_mean = float(np.mean(y_tr))
+    m = regression_metrics(y_te, yp_te, y_train_mean=y_tr_mean)
     var_y = float(np.var(y_te))
-    nmse = float(np.mean((y_te - yp_te) ** 2) / max(var_y, 1e-30))
+    yp_clean = np.where(np.isfinite(yp_te), yp_te, y_tr_mean)
+    nmse = float(np.mean((y_te - yp_clean) ** 2) / max(var_y, 1e-30))
     eq_str = reg.best_model_.format_equation(feat_names) if hasattr(reg, "best_model_") else str(reg.equation_)
     gt_str = str(task.get("gt_eq_str", ""))
 

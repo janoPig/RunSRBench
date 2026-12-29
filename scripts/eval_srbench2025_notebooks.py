@@ -367,6 +367,11 @@ def _patch_cell_for_compat(nb_name: str, cell_idx: int, code: str) -> str:
         )
 
     if nb_name == "perfprof_plots.ipynb":
+        # Pandas 3.x safety: fillna(-1) only on numeric columns (StringDtype rejects numeric fill)
+        patched = patched.replace(
+            "df_plot = df.copy().fillna(-1)",
+            "df_plot = df.copy()\n_num_cols = df_plot.select_dtypes('number').columns\ndf_plot[_num_cols] = df_plot[_num_cols].fillna(-1)",
+        )
         # Seaborn 0.13: palette accepts color list; color expects single color
         patched = patched.replace(
             "color=cmap[c_idxs], errorbar=errorbar, estimator=estimator,",
@@ -409,6 +414,11 @@ def _patch_cell_for_compat(nb_name: str, cell_idx: int, code: str) -> str:
         patched = patched.replace(
             "if 'ta' in globals():",
             "if 'ta' in globals() and ta is not None:",
+        )
+        # Pandas 3.x safety: assign np.inf only to numeric objective columns, never StringDtype columns
+        patched = patched.replace(
+            "objs.iloc[PF, :] = np.inf",
+            "objs.iloc[PF, objs.columns.get_indexer([xcol, ycol])] = np.inf",
         )
         # Avoid requiring jinja2 just to print LaTeX table in cell 10
         patched = patched.replace(
@@ -746,7 +756,9 @@ def extract_firstprinciples_tables(
         ~df_fp["algorithm"].isin(["Genetic Engine rs", "Genetic Engine hc", "Genetic Engine 1p1"])
         & ~df_fp["dataset"].isin(["first_principles_supernovae_zg"])
     ].copy()
-    df_clean_plot = df_clean.copy().fillna(-1)
+    df_clean_plot = df_clean.copy()
+    num_cols = df_clean_plot.select_dtypes("number").columns
+    df_clean_plot[num_cols] = df_clean_plot[num_cols].fillna(-1)
     df_clean_plot.loc[df_clean_plot["r2_test"] < 0, "r2_test"] = -1
 
     # Compute exact same performance-profile AUC across the 12 first-principles datasets

@@ -539,7 +539,7 @@ def eval_gecco2022_task(
     json_out.write_text(json.dumps(_jsonify(json_payload), indent=2) + "\n", encoding="utf-8")
 
     # Build flat summary row for RunSRBench generate_report.py & audit_samples.md
-    reg_m = regression_metrics(y_te, yp_te)
+    reg_m = regression_metrics(y_te, yp_te, y_train_mean=float(np.mean(y_tr)))
     task_group = ""
     difficulty = ""
     gt_eq = ""

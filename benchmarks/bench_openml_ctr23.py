@@ -205,7 +205,8 @@ def eval_ctr23_fold(
         yp = np.full_like(y_te, float(np.mean(y_tr)))
         err = f"{type(exc).__name__}: {exc}"
 
-    m = regression_metrics(y_te, yp)
+    y_tr_mean = float(np.mean(y_tr))
+    m = regression_metrics(y_te, yp, y_train_mean=y_tr_mean)
     nrmse = float(m["rmse"] / max(std_y, 1e-12)) if np.isfinite(m["rmse"]) else float("nan")
     rows = [
         {
@@ -238,11 +239,11 @@ def eval_ctr23_fold(
                     warnings.simplefilter("ignore")
                     mdl.fit(X_tr, y_tr)
                     byp = mdl.predict(X_te)
-                bm = regression_metrics(y_te, byp)
+                bm = regression_metrics(y_te, byp, y_train_mean=y_tr_mean)
                 bnrmse = float(bm["rmse"] / max(std_y, 1e-12)) if np.isfinite(bm["rmse"]) else float("nan")
                 berr = ""
             except Exception as exc:
-                bm = regression_metrics(y_te, np.full_like(y_te, float(np.mean(y_tr))))
+                bm = regression_metrics(y_te, np.full_like(y_te, y_tr_mean), y_train_mean=y_tr_mean)
                 bnrmse = 1.0
                 berr = f"{type(exc).__name__}: {exc}"
             rows.append(

@@ -32,6 +32,10 @@ def test_classic_sr_all_problems_sample_cleanly():
 def test_classic_sr_oracle_passes():
     assert check_symbolic_exact("x0*(x0**2 + x0 + 1)", "x0**3 + x0**2 + x0", n_vars=1, nmse=1e-14)
     assert check_symbolic_exact("2.00001*sin(x0)*cos(x1)", "2*sin(x0)*cos(x1)", n_vars=2, nmse=1e-12)
+    # Exact rational powers and positive-domain identities must not be false negatives.
+    assert check_symbolic_exact("pow(x0, 0.2)", "x0**(1/5)", n_vars=1, nmse=1e-14, positive_vars={0})
+    assert check_symbolic_exact("pow(x0, 0.4)", "x0**(2/5)", n_vars=1, nmse=1e-14, positive_vars={0})
+    assert check_symbolic_exact("exp(x1*log(x0))", "x0**x1", n_vars=2, nmse=1e-14, positive_vars={0, 1})
 
 
 def test_classic_sr_anti_bloat_and_dummy_reject():
@@ -40,3 +44,8 @@ def test_classic_sr_anti_bloat_and_dummy_reject():
     assert not check_symbolic_exact(bloat, "exp(-x0**2)", n_vars=1, nmse=1e-14)
     assert not check_symbolic_exact("1 - x0**2 + 0.5*x0**4", "exp(-x0**2)", n_vars=1, nmse=1e-12)
     assert not check_symbolic_exact("0.5", "x0**3 + x0**2 + x0", n_vars=1, nmse=1.0)
+    # Regression guard: small non-zero perturbation terms must NEVER be rounded away to 0!
+    assert not check_symbolic_exact("x0 + 1e-5*sin(x0)", "x0", n_vars=1, nmse=1e-12)
+    assert not check_symbolic_exact("x0 + 5e-5*sin(x0)", "x0", n_vars=1, nmse=1e-10)
+    # exp(x1*log(x0)) must NOT pass when x0 is not guaranteed positive.
+    assert not check_symbolic_exact("exp(x1*log(x0))", "x0**x1", n_vars=2, nmse=1e-14, positive_vars=set())

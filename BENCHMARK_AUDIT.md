@@ -17,7 +17,7 @@ This document is the **single source of truth** for the verification status, ups
 | **SRBench 2.0 (2025)** | **Tier A** | [`upstream/srbench2025`](upstream/srbench2025) (`cavalab/srbench@srbench_2025`) | Official `evaluate_model.py`, 25-method Git LFS `.feather` results, & 4 official notebooks | `tests/test_srbench2025_contract.py` |
 | **Classic SR** | **Tier A** | Canonical DSR / uDSR / GP suite | 57 equations, 10 seeds, strict unblended SymPy exact (`nmse<1e-10` shortcut removed) | `tests/test_classic_sr_contract.py` |
 | **APOFront** | **Tier A** | `fongks/APOFront` (`APO_MoreMetricsWithCode.zip`) | Official APO-8 ceilings at `L=1..31` + 75/25 OOS split (seed 11284) | `tests/test_tabular_and_domain_contracts.py` |
-| **OpenML-CTR23** | **Tier A** | OpenML Study 353 | Official 35 datasets, leakage-free 10-fold CV, in-run Ridge/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
+| **OpenML-CTR23** | **Tier B** | OpenML Study 353 | Official 35 datasets, uniform 10-fold CV (note: Study 353 uses heterogeneous task splits), matched in-run Ridge/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
 | **DIGEN** | **Tier A** | `EpistasisLab/digen` | Official 40 datasets (LFS-guarded), 10-fold Stratified CV, in-run LogReg/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
 | **PMLB Classification** | **Tier A** | `EpistasisLab/pmlb` v1.0 | Curated binary & multiclass PMLB, stratified 75/25 splits, in-run LogReg/RF/HistGB | `tests/test_tabular_and_domain_contracts.py` |
 | **LLM-SRBench** | **Tier B** | [`upstream/llm-srbench`](upstream/llm-srbench) (`deep-symbolic-mathematics/llm-srbench`) | Official `compute_output_base_metrics` + `Acc_tau` + deterministic `SymPy-SA (proxy)` + upstream JSONL export | `tests/test_llmsrbench_contract.py` |
@@ -40,11 +40,19 @@ This document is the **single source of truth** for the verification status, ups
    - `bench_classic_sr.py`: Removed `if nmse < 1e-10: return True` shortcut from `check_symbolic_exact`; `nmse_1e10` is reported separately and `exact_recovery` requires pure SymPy equivalence (`count_ops <= 60`).
    - `bench_srsd.py`: Removed `nmse < 1e-10` fallback when `gt_str` is missing; requires pure SymPy equivalence or NED == 0 (`count_ops <= 60`).
    - `bench_llmsrbench.py`: Removed `tight_num` bloat inflation; explicitly labels `SymPy-SA (proxy)` and exports upstream-compatible `results.jsonl`.
-3. **Zero train/test preprocessing leakage**:
+3. **Zero train/test preprocessing or metric leakage**:
+   - `benchmarks/common.py`: Removed `np.nanmean(yt)` (test-target mean!) fallback from `regression_metrics`; non-finite predictions fall back strictly to `y_train_mean` when provided (while recording `nonfinite_preds > 0`), or yield `r2=nan` / `inf` errors when no train mean is given.
    - `bench_survival.py`: Moved median imputation from full-table load to strictly inside `X_tr` -> `X_te` after `train_test_split`.
    - `bench_boolean.py`: Replaced train+test `pd.concat` + `get_dummies` on UCI MONK with `OneHotEncoder(handle_unknown="ignore")` fitted strictly on `X_tr_df`.
    - `bench_openml_ctr23.py`: Verified in-fold `ColumnTransformer` imputation + ordinal encoding (`tests/test_tabular_and_domain_contracts.py`).
-4. **Parallel GitHub Actions CI sharding**: Every suite supports `--shard` / `--num-shards` for deterministic parallel execution across runners with 1 CPU thread per estimator (`OMP_NUM_THREADS=1`, `num_threads=1`).
+4. **Strict, balanced SymPy evaluators (`bench_classic_sr.py`, `bench_pisr.py`)**:
+   - Fixed false positive where `nearest == 0` snapped small non-zero coefficients (`1e-5*sin(x)`) to `0`: only floats `< 1e-12` are zeroed, and integer/rational snapping applies strictly to non-zero targets (`p != 0`).
+   - Fixed false negatives for exact fractional powers (`pow(x, 0.2) == x**(1/5)`, `pow(x, 0.4) == x**(2/5)`) and positive-domain identities (`exp(y*log(x)) == x**y` when domain `x > 0`).
+   - Decoupled PISR `structural_recovery` from `nmse <= 1e-3` so `structural_recovery` and `joint_recovery` are genuinely independent; transparently labeled PISR `Numerical (R²>0.99)` as 1:1 comparable and `SymPy Exact` as a stricter deterministic proxy.
+5. **Dynamic runtime audit & exact target SHA provenance (`audit.py`, `install_target_repo.sh`)**:
+   - Every worker shard automatically stamps the exact 40-char `target_commit` SHA (from `<venv>/target_meta.json`).
+   - `audit.py` dynamically verifies run completeness (`COMPLETE` vs `PARTIAL / SMOKE`), baseline seed/fold parity (`PARITY MISMATCH` warning), target SHA consistency (`MIXED TARGET SHAs` warning), and catastrophic prediction instability (`Catastrophic (R²<-1)` and `Min Raw R²`).
+6. **Parallel GitHub Actions CI sharding**: Every suite supports `--shard` / `--num-shards` for deterministic parallel execution across runners with 1 CPU thread per estimator (`OMP_NUM_THREADS=1`, `num_threads=1`).
 
 ---
 
@@ -103,7 +111,7 @@ This document is the **single source of truth** for the verification status, ups
 ### 8. Other Audited Suites (`classic_sr`, `apo`, `openml_ctr23`, `digen`, `pmlb_clf`, `papers`, `survival`, `boolean`, `approx`, `dependence`)
 - **Classic SR (Tier A)**: 57 canonical equations, 10 seeds, strict SymPy exactness (`nmse<1e-10` shortcut removed).
 - **APOFront (Tier A)**: Official `APO_MoreMetricsWithCode.zip` APO-8 ceilings at `L=1..31` + 75/25 OOS split (seed 11284).
-- **OpenML-CTR23 (Tier A)**: Official OpenML Study 353 (35 datasets), leakage-free in-fold preprocessing, 10-fold CV (`random_state=42`), in-run Ridge/RF/HistGB.
+- **OpenML-CTR23 (Tier B)**: Official OpenML Study 353 (35 datasets), leakage-free in-fold preprocessing, uniform 10-fold CV (`random_state=42`) with matched in-run Ridge/RF/HistGB baselines (marked Tier B because Study 353 uses heterogeneous task-specific resampling procedures; raw `Min R²` and `Catastrophic (R²<-1)` are surfaced explicitly).
 - **DIGEN (Tier A)**: Official 40 DIGEN datasets with Git LFS pointer guard, 10-fold Stratified CV (`random_state=42`), in-run LogReg/RF/HistGB.
 - **PMLB Clf (Tier A)**: Curated PMLB v1.0 (`p<=100`, `classes<=10`), stratified 75/25 splits, imbalance-aware class weights, in-run LogReg/RF/HistGB.
 - **Papers (Tier B)**: 9 peer-reviewed real-world datasets with documented OOD/published splits; train-only top-32 screening applied for wide omics (`P>64`).

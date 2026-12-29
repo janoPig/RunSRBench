@@ -1432,7 +1432,7 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     lines = [
         f"## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression ({alg_label})",
         "",
-        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Metric columns match the PISR paper 1-to-1: **Numerical** = held-out $R^2 > 0.99$; **Structural (SymPy Exact)** = pure SymPy symbolic equivalence $F(y,x)=0$ (zero numeric fallback); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column not reported in the PISR paper.",
+        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). **Numerical** ($R^2 > 0.99$) is 1-to-1 comparable with the PISR paper; **Structural (SymPy Exact proxy)** is an independent pure-SymPy symbolic identity check $F(y,x)=0$ (decoupled from numeric `nmse` thresholds and stricter than the PISR paper's manual/approximation assessments); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column.",
         "",
         "![PISR-1330 Recovery](figs/pisr_recovery.png)",
         "",
@@ -1446,7 +1446,7 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "",
         "### Published Literature Reference on PISR-1330 (Official Repository Table)",
         "",
-        "> Columns **Numerical**, **Structural (SymPy Exact)**, and **Joint** below correspond 1-to-1 to the same three columns in the Measured Results table above.",
+        "> **Numerical ($R^2 > 0.99$)** is directly 1-to-1 comparable with the table above; **Structural** and **Joint** in the published paper include manual/approximation assessments whereas the Measured Results table above uses strict pure-SymPy identity (`SymPy Exact proxy`).",
         "",
         md_table(
             ["Collection", "Published Method", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Method Family", "Reference"],
@@ -1874,18 +1874,34 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
         )
         .sort_values("med_r2", ascending=False)
     )
-    rows = [
-        [
-            _bold_if_hroch(str(r["algorithm"])),
-            str(int(r["datasets"])),
-            fmt_num(r["med_r2"], 4),
-            fmt_num(r["mean_r2"], 4),
-            fmt_num(r["med_nrmse"], 4),
-            fmt_num(r["ast"], 1),
-            fmt_num(r["time_s"], 2),
-        ]
-        for _, r in agg.iterrows()
-    ]
+    # Surface raw catastrophic fold instability (R^2 < -1) and minimum raw R^2 per algorithm
+    raw_r2_col = "r2" if "r2" in df.columns else "r2_zero"
+    stab_map: dict[str, tuple[int, float]] = {}
+    for alg_k, sub_a in df.groupby("algorithm"):
+        r2v = pd.to_numeric(sub_a[raw_r2_col], errors="coerce")
+        fin = r2v[np.isfinite(r2v)]
+        cat_n = int((fin < -1.0).sum())
+        min_v = float(fin.min()) if len(fin) else float("nan")
+        stab_map[str(alg_k)] = (cat_n, min_v)
+
+    rows = []
+    for _, r in agg.iterrows():
+        alg_s = str(r["algorithm"])
+        cat_n, min_v = stab_map.get(alg_s, (0, float("nan")))
+        min_s = f"{min_v:.3g}" if np.isfinite(min_v) else "-"
+        rows.append(
+            [
+                _bold_if_hroch(alg_s),
+                str(int(r["datasets"])),
+                fmt_num(r["med_r2"], 4),
+                fmt_num(r["mean_r2"], 4),
+                min_s,
+                str(cat_n),
+                fmt_num(r["med_nrmse"], 4),
+                fmt_num(r["ast"], 1),
+                fmt_num(r["time_s"], 2),
+            ]
+        )
 
     fig, ax = plt.subplots(figsize=(8, max(3.5, 0.55 * len(agg))))
     order = agg["algorithm"].tolist()
@@ -1909,16 +1925,16 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
     lines = [
         "## OpenML-CTR23 — Curated Tabular Regression Suite (Study 353)",
         "",
-        f"> **Protocol**: 35 curated tabular regression datasets from OpenML Study 353 ({cite('openml_ctr23')}), 10-fold cross-validation (`random_state=42`) with in-fold median imputation & ordinal encoding. Evaluated on RMSE, Normalized RMSE, and $R^2$ alongside in-run Ridge, RandomForest, and HistGB.",
+        f"> **Protocol**: All 35 curated tabular regression datasets from OpenML Study 353 ({cite('openml_ctr23')}), evaluated under uniform 10-fold cross-validation (`random_state=42`) with leakage-free in-fold median imputation & ordinal encoding alongside matched in-run Ridge, RandomForest, and HistGB baselines. Note: official OpenML Study 353 uses heterogeneous task-specific resampling (10×10-fold CV / 10-fold CV / holdout); `Min Raw R²` and `Catastrophic (R²<-1)` are reported explicitly so `r2_zero` never masks fold-level extrapolation blowups.",
         "",
         "![OpenML-CTR23 R2](figs/openml_ctr23_r2.png)",
         "",
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Median R²", "Mean R²", "Median NRMSE", "Med AST", "Mean Time (s)"],
+            ["Algorithm", "Datasets", "Median $R^2_0$", "Mean $R^2_0$", "Min Raw $R^2$", "Catastrophic ($R^2<-1$)", "Median NRMSE", "Med AST", "Mean Time (s)"],
             rows,
-            ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
         "### Published Literature Reference (OpenML-CTR23)",

@@ -131,22 +131,30 @@ def _dict_to_xy(tbl: dict, predictors: list[str], target: str) -> tuple[np.ndarr
 
 
 def _round_sympy_floats(expr: sp.Basic, sig_digits: int = 4) -> sp.Basic:
-    out = expr
-    for atom in list(sp.preorder_traversal(expr)):
+    """Snap floats strictly to non-zero small integers/rationals; never zero terms above 1e-12."""
+    repl: dict[sp.Basic, sp.Basic] = {}
+    for atom in sp.preorder_traversal(expr):
         if isinstance(atom, sp.Float):
             val = float(atom)
-            if abs(val) < 1e-4:
-                out = out.subs(atom, sp.Integer(0))
-            else:
-                # Snap near-integers and exact half-integers so exp(1.0*log(x)) and x**0.5 simplify cleanly.
-                nearest_int = round(val)
-                if abs(nearest_int) <= 10 and abs(val - nearest_int) <= 1e-4 * max(1.0, abs(nearest_int)):
-                    out = out.subs(atom, sp.Integer(nearest_int))
-                elif abs(val * 2.0 - round(val * 2.0)) <= 1e-4 and abs(val) <= 5.0:
-                    out = out.subs(atom, sp.Rational(int(round(val * 2.0)), 2))
-                else:
-                    out = out.subs(atom, sp.Float(f"{val:.{sig_digits}g}", sig_digits))
-    return out
+            if not np.isfinite(val):
+                continue
+            if abs(val) < 1e-12:
+                repl[atom] = sp.Integer(0)
+                continue
+            nearest_int = int(round(val))
+            if nearest_int != 0 and abs(nearest_int) <= 10 and abs(val - nearest_int) <= 1e-4 * abs(nearest_int):
+                repl[atom] = sp.Integer(nearest_int)
+                continue
+            snapped = False
+            for q in (2, 3, 4, 5, 6, 8, 10):
+                p = int(round(val * q))
+                if p != 0 and abs(p) <= 20 and abs(val - p / q) <= 1e-4 * max(1.0, abs(val)):
+                    repl[atom] = sp.Rational(p, q)
+                    snapped = True
+                    break
+            if not snapped:
+                repl[atom] = sp.Float(f"{val:.{sig_digits}g}", sig_digits)
+    return expr.xreplace(repl) if repl else expr
 
 
 def _eval_symbolic_constants(expr: sp.Basic) -> sp.Basic:
@@ -175,11 +183,17 @@ def _check_pisr_structural(
     const_predictors: dict[str, float],
     positive_vars: set[str],
     ref_variants: list[str],
-    nmse_score: float,
+    nmse_score: float = 0.0,
 ) -> bool:
-    """Return strict SymPy symbolic exactness checking F(target=pred, predictors) == 0 (NO numeric fallback)."""
-    if not np.isfinite(nmse_score) or nmse_score > 1e-3:
-        return False
+    """Return pure SymPy symbolic identity checking F(target=pred, predictors) == 0.
+
+    Intentionally decoupled from numeric thresholds (NO `nmse_score` gate and NO numeric fallback)
+    so `symbolic_exact` / `structural_recovery` and `joint_recovery` remain genuinely independent.
+    Note: this strict SymPy check is a deterministic proxy and is stricter than the original PISR
+    paper's manual/approximation structural assessments (published Numerical Recovery R^2 > 0.99
+    is the exact 1:1 comparable metric).
+    """
+    _ = nmse_score  # Retained in signature for backwards compatibility; never gates pure symbolic check.
     if not pred_str or len(pred_str) > 500 or not ref_variants:
         return False
 
@@ -324,15 +338,17 @@ def eval_pisr_task(
                 else:
                     yp_score = np.asarray(reg.predict(X_score), dtype=np.float64).ravel()
                     yp_rank = np.asarray(reg.predict(X_rank), dtype=np.float64).ravel()
-                    r2_rank = regression_metrics(y_rank, yp_rank)["r2"]
+                    y_fit_mean = float(np.mean(y_fit)) if len(y_fit) else 0.0
+                    r2_rank = regression_metrics(y_rank, yp_rank, y_train_mean=y_fit_mean)["r2"]
                     sexpr = reg.best_model_.format_equation(predictors) if hasattr(reg, "best_model_") else str(reg.sexpr_)
                     ast_len = int(reg.best_model_.ast_length) if hasattr(reg, "best_model_") else 0
     except Exception as exc:
         fit_s = time.perf_counter() - t0
         err = f"{type(exc).__name__}: {exc}"
 
-    yp_score = np.where(np.isfinite(yp_score), yp_score, float(np.mean(y_fit)) if len(y_fit) else 0.0)
-    m = regression_metrics(y_score, yp_score)
+    y_fit_mean = float(np.mean(y_fit)) if len(y_fit) else 0.0
+    m = regression_metrics(y_score, yp_score, y_train_mean=y_fit_mean)
+    yp_score = np.where(np.isfinite(yp_score), yp_score, y_fit_mean)
     mse_score = float(np.mean((y_score - yp_score) ** 2))
     if is_const_target:
         exact_const = float(np.max(np.abs(y_score - yp_score))) < 1e-6
