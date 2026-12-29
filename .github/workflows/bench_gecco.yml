@@ -1,4 +1,4 @@
-name: "Benchmark: SRBench++ / GECCO Competition (5 Seeds)"
+name: "Benchmark: GECCO 2022 SRBench Competition (Zenodo 6842176)"
 
 on:
   workflow_call:
@@ -12,6 +12,9 @@ on:
       time_limit:
         type: string
         default: "1s"
+      stages:
+        type: string
+        default: "0,1,2"
       num_shards:
         type: string
         default: "4"
@@ -48,6 +51,11 @@ on:
         required: true
         type: string
         default: "1s"
+      stages:
+        description: Official GECCO 2022 stages to run and evaluate (comma-separated subset of 0,1,2)
+        required: false
+        type: string
+        default: "0,1,2"
       num_shards:
         description: Parallel GitHub runner shards (each shard uses all 4 runner vCPUs)
         required: true
@@ -70,7 +78,7 @@ on:
         type: string
         default: "{}"
       smoke_test:
-        description: Quick verification on a minimal subset of datasets/folds
+        description: Quick verification on a minimal subset of Stage 0/1/2 datasets
         required: false
         type: boolean
         default: false
@@ -92,6 +100,7 @@ jobs:
       time_label: ${{ steps.plan.outputs.time_label }}
       num_shards: ${{ steps.plan.outputs.num_shards }}
       shard_list: ${{ steps.plan.outputs.shard_list }}
+      stages: ${{ steps.plan.outputs.stages }}
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
@@ -101,6 +110,11 @@ jobs:
         run: |
           TIME_LABEL="$(python3 -c 'from benchmarks.common import parse_time_limit; import sys; print(parse_time_limit(sys.argv[1])[1])' "${{ inputs.time_limit }}")"
           echo "time_label=${TIME_LABEL}" >> "$GITHUB_OUTPUT"
+          STAGES="${{ inputs.stages }}"
+          if [ -z "${STAGES}" ]; then
+            STAGES="0,1,2"
+          fi
+          echo "stages=${STAGES}" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.smoke_test }}" = "true" ]; then
             N_SHARDS=1
           else
@@ -109,7 +123,7 @@ jobs:
           fi
           SHARD_LIST="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS}")"
           echo "num_shards=${N_SHARDS}" >> "$GITHUB_OUTPUT"
-          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT" 
+          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT"
 
       - id: setup-python
         uses: actions/setup-python@v5
@@ -131,20 +145,22 @@ jobs:
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
-      - name: Cache GECCO Zenodo 2023 archive
-        id: cache-gecco
+      - name: Cache GECCO 2022 Zenodo 6842176 archive
+        id: cache-gecco2022
         uses: actions/cache@v4
         with:
-          path: ${{ env.CACHE_ROOT }}/gecco
-          key: gecco-zenodo-8283005-${{ env.CACHE_VERSION }}
+          path: ${{ env.CACHE_ROOT }}/gecco2022
+          key: gecco2022-zenodo-6842176-${{ env.CACHE_VERSION }}
 
-      - name: Download GECCO SRBench Competition 2023 Zenodo archive
-        if: steps.cache-gecco.outputs.cache-hit != 'true'
+      - name: Download and extract GECCO 2022 SRBench Competition Zenodo 6842176 archive
+        if: steps.cache-gecco2022.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "${CACHE_ROOT}/gecco"
+          mkdir -p "${CACHE_ROOT}/gecco2022/extracted"
           curl -fsSL --retry 3 --retry-delay 5 \
-            -o "${CACHE_ROOT}/gecco/srbench-competition-2023.zip" \
-            "https://zenodo.org/records/8283005/files/srbench-competition-2023.zip?download=1" || true
+            -o "${CACHE_ROOT}/gecco2022/srbench_competition_results.zip" \
+            "https://zenodo.org/records/6842176/files/srbench_competition_results.zip?download=1"
+          unzip -q "${CACHE_ROOT}/gecco2022/srbench_competition_results.zip" -d "${CACHE_ROOT}/gecco2022/extracted"
+          rm -f "${CACHE_ROOT}/gecco2022/srbench_competition_results.zip"
 
   run:
     needs: prepare
@@ -167,15 +183,16 @@ jobs:
           fail-on-cache-miss: true
       - uses: actions/cache/restore@v4
         with:
-          path: ${{ env.CACHE_ROOT }}/gecco
-          key: gecco-zenodo-8283005-${{ env.CACHE_VERSION }}
+          path: ${{ env.CACHE_ROOT }}/gecco2022
+          key: gecco2022-zenodo-6842176-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
       - name: Install target regressor
         env:
           HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
         run: |
           chmod +x scripts/install_target_repo.sh
           ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run gecco benchmark
+      - name: Run GECCO 2022 SRBench Competition benchmark
         env:
           HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
           OMP_NUM_THREADS: "1"
@@ -184,14 +201,15 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_gecco.py \
-            --cache-dir "${CACHE_ROOT}/gecco" \
+            --cache-dir "${CACHE_ROOT}/gecco2022" \
             --time-limit "${{ inputs.time_limit }}" \
-            --seeds "23654,15795,860,5390,16850" \
+            --stages "${{ needs.prepare.outputs.stages }}" \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare.outputs.num_shards }}" \
             --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/gecco_s${{ matrix.shard }}.csv"
+            --out "${RUNNER_TEMP}/out/gecco_s${{ matrix.shard }}.csv" \
+            --results-dir "${RUNNER_TEMP}/out/gecco2022_json"
       - uses: actions/upload-artifact@v4
         with:
           name: bench_gecco_s${{ matrix.shard }}
@@ -214,12 +232,24 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
           fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/gecco2022
+          key: gecco2022-zenodo-6842176-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
       - uses: actions/download-artifact@v4
         with:
           pattern: bench_gecco*
           merge-multiple: true
           path: ${{ runner.temp }}/all_raw
-      - name: Generate gecco Markdown report, plots, and Job Summary
+      - name: Evaluate official Zenodo 6842176 notebooks (stage0, stage1, stage2)
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/eval_gecco2022_notebooks.py \
+            --cache-dir "${CACHE_ROOT}/gecco2022" \
+            --results-dir "${RUNNER_TEMP}/all_raw" \
+            --stages "${{ needs.prepare.outputs.stages }}" \
+            --out-dir "${RUNNER_TEMP}/report"
+      - name: Generate GECCO 2022 Markdown report, plots, and Job Summary
         run: |
           "${CACHE_ROOT}/venv/bin/python" benchmarks/generate_report.py \
             --input-dir "${RUNNER_TEMP}/all_raw" \

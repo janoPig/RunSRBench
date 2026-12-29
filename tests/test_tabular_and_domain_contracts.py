@@ -1,4 +1,4 @@
-"""Contract tests for SRBench 2025, APO, GECCO, OpenML-CTR23, DIGEN, PMLB Clf, Papers, Survival, Boolean, Approx, Dependence."""
+"""Contract tests for SRBench 2025, APO, OpenML-CTR23, DIGEN, PMLB Clf, Papers, Survival, Boolean, Approx, Dependence."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from benchmarks.bench_approx import FUNCTIONS, PROFILES
 from benchmarks.bench_boolean import make_synthetic_boolean_cases
 from benchmarks.bench_dependence import generate_pattern
 from benchmarks.bench_digen import _is_lfs_pointer, load_digen_table
-from benchmarks.bench_gecco import make_gecco_diagnostic_cases
 from benchmarks.bench_openml_ctr23 import _preprocess_fold
 from benchmarks.bench_papers import PAPER_SPECS
 from benchmarks.bench_pmlb_clf import discover_pmlb_classification
@@ -41,19 +40,6 @@ def test_apo_pattern_and_thresholds():
     m = APO_PAT.match("192_vineyard_L-BFGS-B_9_0_final.csv")
     assert m is not None and m.group(1) == "192_vineyard"
     assert LENGTH_THRESHOLDS == (1, 3, 5, 7, 9, 15, 21, 31)
-
-
-def test_gecco_5_property_diagnostics():
-    cases = make_gecco_diagnostic_cases()
-    assert len(cases) == 5
-    names = {c[1] for c in cases}
-    assert "gecco_extrapolation_ood" in names
-    for _trk, name, Xtr, ytr, Xte, yte in cases:
-        assert np.all(np.isfinite(Xtr)) and np.all(np.isfinite(ytr))
-        assert np.all(np.isfinite(Xte)) and np.all(np.isfinite(yte))
-        if name == "gecco_extrapolation_ood":
-            # Strictly disjoint OOD domain check
-            assert float(np.max(Xtr)) <= 2.5 + 1e-9 and float(np.min(Xte)) >= 2.5 - 1e-9
 
 
 def test_openml_ctr23_leakage_free_fold_preprocessing():

@@ -89,7 +89,7 @@ on:
         type: boolean
         default: true
       run_gecco:
-        description: "SRBench++ / GECCO Competition (Zenodo + 5 diagnostics x 5 seeds)"
+        description: "GECCO 2022 SRBench Competition (Zenodo 6842176 Stage 0/1/2 + official notebooks)"
         required: false
         type: boolean
         default: true
@@ -388,11 +388,26 @@ jobs:
             "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
             "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
           fi
+      - uses: actions/cache/restore@v4
+        if: inputs.run_gecco
+        with:
+          path: ${{ env.CACHE_ROOT }}/gecco2022
+          key: gecco2022-zenodo-6842176-${{ env.CACHE_VERSION }}
       - uses: actions/download-artifact@v4
         with:
           pattern: bench_*
           merge-multiple: true
           path: ${{ runner.temp }}/all_raw
+      - name: Evaluate official GECCO 2022 Zenodo notebooks (if gecco ran)
+        if: inputs.run_gecco
+        run: |
+          if [ -d "${CACHE_ROOT}/gecco2022" ] && [ -d "${RUNNER_TEMP}/all_raw/gecco2022_json" ]; then
+            "${CACHE_ROOT}/venv/bin/python" scripts/eval_gecco2022_notebooks.py \
+              --cache-dir "${CACHE_ROOT}/gecco2022" \
+              --results-dir "${RUNNER_TEMP}/all_raw" \
+              --stages "0,1,2" \
+              --out-dir "${RUNNER_TEMP}/report"
+          fi
       - name: Generate unified BENCHMARK_REPORT.md, plots, notebook, and Job Summary
         run: |
           TIME_LABEL="$("${CACHE_ROOT}/venv/bin/python" -c 'from benchmarks.common import parse_time_limit; import sys; print(parse_time_limit(sys.argv[1])[1])' "${{ inputs.time_limit }}")"

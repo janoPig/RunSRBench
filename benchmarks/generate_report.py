@@ -850,61 +850,302 @@ def section_srsd(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
 
 
 def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
-    ds = df.groupby(["track", "algorithm", "dataset"], as_index=False).mean(numeric_only=True)
-    agg = (
-        ds.groupby("algorithm", as_index=False)
+    out_dir = fig_dir.parent
+    alg_name = str(df["algorithm"].iloc[0])
+
+    # Check if official GECCO 2022 Zenodo 6842176 notebooks have already been evaluated into out_dir
+    lb0_path = out_dir / "gecco2022_stage0_leaderboard.csv"
+    lb1_path = out_dir / "gecco2022_stage1_leaderboard.csv"
+    lb1_task_path = out_dir / "gecco2022_stage1_by_task.csv"
+    obj2_path = out_dir / "gecco2022_stage2_objective.csv"
+    exp2_path = out_dir / "gecco2022_stage2_expert_baseline.csv"
+
+    lines = [
+        f"## GECCO 2022 SRBench Competition ({cite('gecco2022')}, {cite('gecco2022_zenodo')})",
+        "",
+        (
+            f"> **Protocol**: Transparently downloads the official SRBench Competition 2022 Zenodo archive "
+            f"({cite('gecco2022_zenodo')}, `srbench_competition_results.zip`), fits `{alg_name}` on the exact "
+            f"official Stage 0 (20 PMLB datasets × 5 seeds), Stage 1 (170 synthetic datasets across 5 properties), "
+            f"and Stage 2 (3 NY COVID-19 14-day forecasting tasks × 10 seeds), scores models with official "
+            f"`zenodo/postprocessing/evaluation.py`, merges the resulting JSON files with all 2022 competitors, "
+            f"and executes the official Zenodo notebooks (`stage0.ipynb`, `stage1.ipynb`, `stage2_final_ratings.ipynb`)."
+        ),
+        "",
+    ]
+
+    def _bold_target(name: str) -> str:
+        return f"**{name}**" if name == alg_name else name
+
+    # 1. Stage 1 Synthetic Track (Official Harmonic-Mean Leaderboard from stage1.ipynb)
+    best_ref = "QLattice (hmean 6.28)"
+    eval_summary = ""
+    if lb1_path.exists():
+        lb1 = pd.read_csv(lb1_path)
+        s1_rows = [
+            [
+                str(int(r["rank"])),
+                _bold_target(str(r["algorithm"])),
+                fmt_num(r["hmean_score"], 2),
+                fmt_num(r["r2_test_rank"], 2),
+                fmt_num(r["simplicity_rank"], 2),
+                fmt_num(r["property_score_rank"], 2),
+                fmt_num(r["median_r2_test"], 4),
+                str(int(r["completed_tasks"])) if pd.notna(r["completed_tasks"]) else "-",
+            ]
+            for _, r in lb1.iterrows()
+        ]
+        t_s1_check = lb1[lb1["algorithm"] == alg_name]
+        s1_partial_note = ""
+        if not t_s1_check.empty and pd.notna(t_s1_check.iloc[0]["completed_tasks"]) and int(t_s1_check.iloc[0]["completed_tasks"]) < 150:
+            n_done = int(t_s1_check.iloc[0]["completed_tasks"])
+            s1_partial_note = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran on `{n_done}/160` deduplicated Stage 1 tasks; "
+                f"rankings against full 160-task 2022 competitors are indicative only until a full run completes.\n\n"
+            )
+        lines.extend(
+            [
+                "### Stage 1 — Synthetic Track Official Leaderboard (`stage1.ipynb`)",
+                "",
+                *([] if not s1_partial_note else [s1_partial_note.rstrip()]),
+                *([] if not s1_partial_note else [""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Overall Harmonic Mean",
+                        "$R^2$ Rank",
+                        "Simplicity Rank",
+                        "Property Rank",
+                        "Median $R^2$",
+                        "Tasks",
+                    ],
+                    s1_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+
+        # Include official stage1.ipynb overview figure if generated
+        stage1_overview = fig_dir / "gecco2022_stage1_cell19_fig1.png"
+        if stage1_overview.exists():
+            lines.extend([f"![GECCO 2022 Stage 1 Official Notebook Plot](figs/{stage1_overview.name})", ""])
+
+        if lb1_task_path.exists():
+            bt = pd.read_csv(lb1_task_path)
+            piv = bt.pivot(index="algorithm", columns="task", values="hmean_score")
+            task_cols = [c for c in ("exact_formula", "extrapolation", "featureselection", "localopt", "noise") if c in piv.columns]
+            ordered_algs = [a for a in lb1["algorithm"].tolist() if a in piv.index]
+            bt_rows = [
+                [_bold_target(str(a)), *[fmt_num(piv.loc[a, c], 2) for c in task_cols]]
+                for a in ordered_algs
+            ]
+            lines.extend(
+                [
+                    "#### Stage 1 Per-Property Harmonic Mean (`stage1.ipynb`)",
+                    "",
+                    md_table(
+                        ["Algorithm", *task_cols],
+                        bt_rows,
+                        ["---", *["---:"] * len(task_cols)],
+                    ),
+                    "",
+                ]
+            )
+
+        t_s1 = lb1[lb1["algorithm"] == alg_name]
+        other_s1 = lb1[lb1["algorithm"] != alg_name]
+        if not other_s1.empty:
+            best_ref = f"{other_s1.iloc[0]['algorithm']} (hmean {fmt_num(other_s1.iloc[0]['hmean_score'], 2)})"
+        if not t_s1.empty:
+            tr = t_s1.iloc[0]
+            eval_summary = f"Stage 1 #{int(tr['rank'])}/{len(lb1)} (hmean={fmt_num(tr['hmean_score'], 2)}, Med R²={fmt_num(tr['median_r2_test'], 4)})"
+
+    # 2. Stage 0 Qualification Track (from stage0.ipynb)
+    if lb0_path.exists():
+        lb0 = pd.read_csv(lb0_path)
+        s0_rows = [
+            [
+                str(int(r["rank"])),
+                _bold_target(str(r["algorithm"])),
+                fmt_num(r["mean_r2_rank_diff"], 2),
+                fmt_num(r["median_r2_diff_pct"], 1),
+                fmt_num(r["median_r2_test"], 4),
+                "PASS" if bool(r["beats_linear_regression"]) else "FAIL",
+                str(int(r["completed_runs"])) if pd.notna(r["completed_runs"]) else "-",
+            ]
+            for _, r in lb0.iterrows()
+        ]
+        t_s0_check = lb0[lb0["algorithm"] == alg_name]
+        s0_partial_note = ""
+        if not t_s0_check.empty and pd.notna(t_s0_check.iloc[0]["completed_runs"]) and int(t_s0_check.iloc[0]["completed_runs"]) < 100:
+            n_done = int(t_s0_check.iloc[0]["completed_runs"])
+            s0_partial_note = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran `{n_done}/100` Stage 0 runs; official `stage0.ipynb` "
+                f"assigns worst rank to every missing `(dataset, seed)` pair, so `Mean R² Rank Diff` is penalized "
+                f"until all 100 runs complete (check `Med R² Diff (%)` and `Med Test R²` on the executed subset)."
+            )
+        lines.extend(
+            [
+                "### Stage 0 — Qualification Track vs LinearRegression (`stage0.ipynb`)",
+                "",
+                "> *Note*: Legacy 2022 `HROCH` entries in Zenodo `results_stage0/` are excluded (officially withdrawn from GECCO 2022 due to an organizer evaluation bug; absent from Stage 1/2).",
+                "",
+                *([] if not s0_partial_note else [s0_partial_note, ""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Mean $R^2$ Rank Diff (lower better)",
+                        "Med $R^2$ Diff (%)",
+                        "Med Test $R^2$",
+                        "Beats LinReg",
+                        "Runs",
+                    ],
+                    s0_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---", "---:"],
+                ),
+                "",
+            ]
+        )
+        stage0_fig = fig_dir / "gecco2022_stage0_cell23_fig1.png"
+        if stage0_fig.exists():
+            lines.extend([f"![GECCO 2022 Stage 0 Qualification Plot](figs/{stage0_fig.name})", ""])
+
+    # 3. Stage 2 Real-World NY COVID-19 Track (from stage2_final_ratings.ipynb)
+    if obj2_path.exists():
+        obj2 = pd.read_csv(obj2_path)
+        agg2 = (
+            obj2.groupby("algorithm", as_index=False)
+            .agg(
+                mean_obj_hmean=("obj_hmean_2metric", "mean"),
+                med_r2=("r2_test", "median"),
+                mean_simplicity=("simplicity", "mean"),
+                tasks=("task", "nunique"),
+            )
+            .sort_values("mean_obj_hmean", ascending=False)
+        )
+        piv_r2 = obj2.pivot(index="algorithm", columns="task", values="r2_test")
+        s2_rows = []
+        for idx_r, (_, r) in enumerate(agg2.iterrows(), start=1):
+            a = str(r["algorithm"])
+            s2_rows.append(
+                [
+                    str(idx_r),
+                    _bold_target(a),
+                    fmt_num(r["mean_obj_hmean"], 2),
+                    fmt_num(piv_r2.loc[a, "cases"], 3) if a in piv_r2.index and "cases" in piv_r2.columns else "-",
+                    fmt_num(piv_r2.loc[a, "hosp"], 3) if a in piv_r2.index and "hosp" in piv_r2.columns else "-",
+                    fmt_num(piv_r2.loc[a, "deaths"], 3) if a in piv_r2.index and "deaths" in piv_r2.columns else "-",
+                    fmt_num(r["mean_simplicity"], 3),
+                ]
+            )
+        lines.extend(
+            [
+                "### Stage 2 — Real-World NY COVID-19 14-Day Forecast (`stage2_final_ratings.ipynb`)",
+                "",
+                (
+                    "> **Transparency Note**: In GECCO 2022 Stage 2, Dr. Maimuna Majumder assigned subjective "
+                    "human expert trust scores only to the 9 original 2022 competitors (`uDSR` 5.75, `QLattice` 5.21, ...). "
+                    "We never fabricate human expert scores for newly evaluated methods; the table below reports the "
+                    "exact objective `r2_test` and normalized `simplicity` computed by `stage2_final_ratings.ipynb`."
+                ),
+                "",
+                md_table(
+                    ["Rank", "Algorithm", "Obj. 2-Metric HMean", "Cases $R^2$", "Hosp $R^2$", "Deaths $R^2$", "Mean Simplicity"],
+                    s2_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+        if exp2_path.exists():
+            exp2 = pd.read_csv(exp2_path)
+            e_rows = [
+                [
+                    str(int(r["rank"])),
+                    str(r["algorithm"]),
+                    fmt_num(r["trust_score"], 2),
+                    fmt_num(r["r2_test_rank"], 2),
+                    fmt_num(r["simplicity_rank"], 2),
+                    fmt_num(r["expert_score_rank"], 2),
+                ]
+                for _, r in exp2.iterrows()
+            ]
+            lines.extend(
+                [
+                    "<details><summary>Original 2022 Stage 2 Human-Judged Trust Reference (9 competitors)</summary>",
+                    "",
+                    md_table(
+                        ["Rank", "Algorithm", "Trust Score", "$R^2$ Rank", "Simplicity Rank", "Expert Rank"],
+                        e_rows,
+                        ["---:", "---", "---:", "---:", "---:", "---:"],
+                    ),
+                    "",
+                    "</details>",
+                    "",
+                ]
+            )
+
+    # 4. Always include direct target per-stage summary table & fallback plot from flat CSV
+    stage_grp = (
+        df.groupby(["track", "algorithm"], as_index=False)
         .agg(
-            datasets=("dataset", "nunique"),
+            tasks=("dataset", "nunique"),
+            runs=("dataset", "count"),
             med_r2=("r2", "median"),
             mean_r2_zero=("r2_zero", "mean"),
             med_ast=("ast_length", "median"),
-            med_s=("fit_time_s", "mean"),
+            mean_s=("fit_time_s", "mean"),
         )
-        .sort_values("med_r2", ascending=False)
+        .sort_values("track")
     )
-    rows = [
+    raw_rows = [
         [
-            _bold_if_hroch(str(r["algorithm"])),
-            str(int(r["datasets"])),
+            str(r["track"]),
+            _bold_target(str(r["algorithm"])),
+            str(int(r["tasks"])),
+            str(int(r["runs"])),
             fmt_num(r["med_r2"], 4),
             fmt_num(r["mean_r2_zero"], 4),
             fmt_num(r["med_ast"], 1),
-            fmt_num(r["med_s"], 2),
+            fmt_num(r["mean_s"], 2),
         ]
-        for _, r in agg.iterrows()
+        for _, r in stage_grp.iterrows()
     ]
+    lines.extend(
+        [
+            "### Target Estimator Raw Per-Stage Summary",
+            "",
+            md_table(
+                ["Stage", "Algorithm", "Datasets", "Runs", "Median Test $R^2$", "Mean Test $R^2_{\\ge 0}$", "Med AST", "Mean Time (s)"],
+                raw_rows,
+                ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ),
+            "",
+        ]
+    )
 
-    fig, ax = plt.subplots(figsize=(8, max(3.5, 0.55 * len(agg))))
-    sns.boxplot(data=ds, y="algorithm", x="r2_zero", order=agg["algorithm"].tolist(), hue="algorithm", legend=False, palette="flare_r", ax=ax)
-    ax.set_title("GECCO SRBench Competition — Test R² (>=0)")
-    ax.set_xlabel("Test R² (clipped at 0)")
-    ax.set_ylabel("")
-    _save_fig(fig, fig_dir / "gecco_r2.png")
+    if not lb1_path.exists():
+        ds = df.groupby(["track", "algorithm", "dataset"], as_index=False).mean(numeric_only=True)
+        fig, ax = plt.subplots(figsize=(8, max(3.5, 0.75 * ds["track"].nunique())))
+        sns.boxplot(data=ds, y="track", x="r2_zero", hue="track", legend=False, palette="flare_r", ax=ax)
+        ax.set_title(f"GECCO 2022 SRBench Competition — {alg_name} Test R² (>=0)")
+        ax.set_xlabel("Test R² (clipped at 0)")
+        ax.set_ylabel("")
+        _save_fig(fig, fig_dir / "gecco_r2.png")
+        lines.extend(["![GECCO Test R2](figs/gecco_r2.png)", ""])
 
-    t_mask = _target_mask(agg["algorithm"])
-    h_row = agg[t_mask].iloc[0] if t_mask.any() else agg.iloc[0]
-    b_rows = agg[~t_mask]
-    best_b = f"{b_rows.iloc[0]['algorithm']} ({fmt_num(b_rows.iloc[0]['med_r2'], 4)})" if len(b_rows) else "-"
+    if not eval_summary:
+        eval_summary = f"Med R²={fmt_num(df['r2'].median(), 4)}, Mean R²+={fmt_num(df['r2_zero'].mean(), 4)}"
+
     exec_row = [
-        "GECCO SRBench Comp.",
-        str(int(h_row["datasets"])),
-        f"Med R²={fmt_num(h_row['med_r2'], 4)}, Mean R²+={fmt_num(h_row['mean_r2_zero'], 4)}",
-        best_b,
-        fmt_num(h_row["med_ast"], 1),
-    ]
-    lines = [
-        f"## GECCO SRBench Competition Benchmark ({cite('gecco2022')}, {cite('gecco_zenodo')})",
-        "",
-        f"> **Protocol**: Evaluates official Zenodo competition train/test splits ({cite('gecco_zenodo')}) together with the 5 core diagnostic axes of GECCO SRBench / SRBench++ ({cite('gecco2022')}): exact rediscovery, 25D feature selection (23 noise variables), out-of-domain extrapolation, local-optima resistance, and 10% target noise against `RidgeCV`, `RandomForest`, and `HistGradientBoosting` on identical splits.",
-        "",
-        md_table(
-            ["Algorithm", "Datasets", "Median Test $R^2$", "Mean Test $R^2_{\\ge 0}$", "Med AST", "Mean Time (s)"],
-            rows,
-            ["---", "---:", "---:", "---:", "---:", "---:"],
-        ),
-        "",
-        "![GECCO Test R2](figs/gecco_r2.png)",
-        "",
+        "GECCO 2022 Comp.",
+        f"{int(df['dataset'].nunique())} ds / {len(df)} runs",
+        eval_summary,
+        best_ref,
+        fmt_num(df["ast_length"].median(), 1),
     ]
     return "\n".join(lines), exec_row
 
@@ -1576,7 +1817,7 @@ def main() -> int:
         ],
         "apo": ["apo2025", "srbench2021"],
         "classic_sr": ["dsr2021", "nggp2021", "udsr2022"],
-        "gecco": ["gecco2022", "gecco_zenodo"],
+        "gecco": ["gecco2022", "gecco2022_zenodo"],
         "openml_ctr23": ["openml_ctr23"],
         "digen": ["digen2022"],
         "pmlb_clf": ["pmlb2021"],
