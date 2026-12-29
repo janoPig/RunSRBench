@@ -88,12 +88,96 @@ def test_digen_lfs_guard_and_classification_oracle(tmp_path: Path):
 
 
 def test_pmlb_clf_discovery(tmp_path: Path):
-    ds_dir = tmp_path / "datasets" / "toy_clf"
-    ds_dir.mkdir(parents=True)
-    (ds_dir / "metadata.yaml").write_text("task: classification\nn_observations: 100\nn_features: 4\nn_classes: 2\n", encoding="utf-8")
-    pd.DataFrame({"x0": [0, 1], "target": [0, 1]}).to_csv(ds_dir / "toy_clf.tsv.gz", sep="\t", index=False, compression="gzip")
+    # 1. Real PMLB v1.0 layout: summary_stats.tsv + metadata.yaml (no n_observations/n_classes in YAML).
+    iris_dir = tmp_path / "datasets" / "iris_like"
+    iris_dir.mkdir(parents=True)
+    (iris_dir / "metadata.yaml").write_text(
+        "dataset: iris_like\ntask: classification\nfeatures:\n  - name: f0\n  - name: f1\n",
+        encoding="utf-8",
+    )
+    (iris_dir / "summary_stats.tsv").write_text(
+        "dataset\tn_instances\tn_features\tn_classes\ttask\niris_like\t150\t4\t3.0\tclassification\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame({"x0": [0, 1], "target": [0, 1]}).to_csv(
+        iris_dir / "iris_like.tsv.gz", sep="\t", index=False, compression="gzip"
+    )
+
+    # 2. Real metadata.yaml without summary_stats.tsv -> falls back to reading .tsv.gz.
+    fb_dir = tmp_path / "datasets" / "yaml_only_clf"
+    fb_dir.mkdir(parents=True)
+    (fb_dir / "metadata.yaml").write_text(
+        "dataset: yaml_only_clf\ntask: classification\nfeatures:\n  - name: x0\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame({"x0": np.arange(50, dtype=float), "target": np.arange(50) % 2}).to_csv(
+        fb_dir / "yaml_only_clf.tsv.gz", sep="\t", index=False, compression="gzip"
+    )
+
+    # 3. Legacy metadata.yaml with inline numeric counts.
+    legacy_dir = tmp_path / "datasets" / "toy_clf"
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "metadata.yaml").write_text(
+        "task: classification\nn_observations: 100\nn_features: 4\nn_classes: 2\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame({"x0": [0, 1], "target": [0, 1]}).to_csv(
+        legacy_dir / "toy_clf.tsv.gz", sep="\t", index=False, compression="gzip"
+    )
+
+    # 4. Deprecated and regression datasets must be excluded.
+    dep_dir = tmp_path / "datasets" / "_deprecated_old"
+    dep_dir.mkdir(parents=True)
+    (dep_dir / "summary_stats.tsv").write_text(
+        "dataset\tn_instances\tn_features\tn_classes\ttask\n_deprecated_old\t100\t4\t2.0\tclassification\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame({"x0": [0, 1], "target": [0, 1]}).to_csv(
+        dep_dir / "_deprecated_old.tsv.gz", sep="\t", index=False, compression="gzip"
+    )
+    reg_dir = tmp_path / "datasets" / "reg_ds"
+    reg_dir.mkdir(parents=True)
+    (reg_dir / "summary_stats.tsv").write_text(
+        "dataset\tn_instances\tn_features\tn_classes\ttask\nreg_ds\t100\t4\t50.0\tregression\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame({"x0": [0, 1], "target": [0.1, 0.2]}).to_csv(
+        reg_dir / "reg_ds.tsv.gz", sep="\t", index=False, compression="gzip"
+    )
+
     found = discover_pmlb_classification(tmp_path)
-    assert len(found) == 1 and found[0][0] == "toy_clf" and found[0][2] == 2
+    assert [(name, n_cls) for name, _p, n_cls in found] == [
+        ("iris_like", 3),
+        ("toy_clf", 2),
+        ("yaml_only_clf", 2),
+    ]
+
+
+def test_bench_approx_cloudpickle_main_safe():
+    """Verify eval_approx_task + FUNCTIONS serialize cleanly under loky cloudpickle when loaded as __main__."""
+    import types
+    from joblib.externals.loky.cloudpickle_wrapper import dumps, loads
+
+    src = (ROOT / "benchmarks" / "bench_approx.py").read_text(encoding="utf-8")
+    src = src.split('if __name__ == "__main__":')[0]
+    fake_main = types.ModuleType("__main__")
+    fake_main.__file__ = str(ROOT / "benchmarks" / "bench_approx.py")
+    prev_main = sys.modules["__main__"]
+    sys.modules["__main__"] = fake_main
+    try:
+        exec(compile(src, fake_main.__file__, "exec"), fake_main.__dict__)
+        # No non-NumPy C ufunc (e.g. scipy.special.erf) may be bound at top-level __main__.
+        assert "erf" not in fake_main.__dict__
+        payload = dumps(fake_main.eval_approx_task)
+    finally:
+        sys.modules["__main__"] = prev_main
+
+    unpickled = loads(payload)
+    assert callable(unpickled)
+    # Also verify FUNC_MAP["erf_m2_2"] evaluates cleanly after round-trip.
+    erf_fn = unpickled.__globals__["FUNC_MAP"]["erf_m2_2"]
+    vals = np.asarray(erf_fn(np.array([-1.0, 0.0, 1.0])), dtype=np.float64)
+    assert np.all(np.isfinite(vals)) and abs(vals[1]) < 1e-12
 
 
 def test_papers_survival_boolean_approx_dependence_contracts():

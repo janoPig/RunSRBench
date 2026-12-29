@@ -25,6 +25,71 @@ if str(ROOT) not in sys.path:
 from benchmarks.common import classification_metrics, load_extra_params, parse_time_limit, save_records, shard_items
 
 
+def _parse_int(val: object) -> int:
+    if val is None:
+        return 0
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return 0
+    if not np.isfinite(f):
+        return 0
+    return int(round(f))
+
+
+def _read_pmlb_dataset_summary(ds_dir: Path, data_path: Path) -> tuple[str, int, int, int] | None:
+    """Return (task, n_observations, n_features, n_classes) for a PMLB dataset directory.
+
+    Real PMLB v1.0 directories store numeric counts in ``summary_stats.tsv``
+    (``n_instances``, ``n_features``, ``n_classes``, ``task``), whereas
+    ``metadata.yaml`` only carries ``task`` and the ``features`` schema list.
+    """
+    stats_path = ds_dir / "summary_stats.tsv"
+    if stats_path.is_file():
+        try:
+            sdf = pd.read_csv(stats_path, sep="\t")
+            if len(sdf) >= 1:
+                row = sdf.iloc[0]
+                task = str(row.get("task", "")).strip().lower()
+                n_obs = _parse_int(row.get("n_instances"))
+                n_feat = _parse_int(row.get("n_features"))
+                n_cls = _parse_int(row.get("n_classes"))
+                return task, n_obs, n_feat, n_cls
+        except Exception:
+            pass
+
+    meta_path = ds_dir / "metadata.yaml"
+    if not meta_path.is_file():
+        return None
+    try:
+        meta = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(meta, dict):
+        return None
+
+    task = str(meta.get("task", "")).strip().lower()
+    if task != "classification":
+        return task, 0, 0, 0
+
+    n_obs = _parse_int(meta.get("n_observations")) or _parse_int(meta.get("n_instances"))
+    n_feat = _parse_int(meta.get("n_features"))
+    if n_feat <= 0 and isinstance(meta.get("features"), list):
+        n_feat = len(meta["features"])
+    n_cls = _parse_int(meta.get("n_classes"))
+
+    if n_obs <= 0 or n_feat <= 0 or n_cls <= 0:
+        try:
+            df = pd.read_csv(data_path, sep="\t", compression="gzip")
+            target_col = "target" if "target" in df.columns else df.columns[-1]
+            n_obs = len(df)
+            n_feat = max(0, len(df.columns) - 1)
+            n_cls = int(df[target_col].nunique(dropna=True))
+        except Exception:
+            return None
+    return task, n_obs, n_feat, n_cls
+
+
 def discover_pmlb_classification(
     pmlb_datasets_dir: Path,
     *,
@@ -38,19 +103,17 @@ def discover_pmlb_classification(
     for ds_dir in sorted(pmlb_datasets_dir.iterdir()):
         if not ds_dir.is_dir():
             continue
-        meta_path = ds_dir / "metadata.yaml"
+        if ds_dir.name.startswith(".") or ds_dir.name.startswith("_deprecated_"):
+            continue
         data_path = ds_dir / f"{ds_dir.name}.tsv.gz"
-        if not meta_path.is_file() or not data_path.is_file():
+        if not data_path.is_file():
             continue
-        try:
-            meta = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
-        except Exception:
+        summary = _read_pmlb_dataset_summary(ds_dir, data_path)
+        if summary is None:
             continue
-        if meta.get("task") != "classification":
+        task, n_obs, n_feat, n_cls = summary
+        if task != "classification":
             continue
-        n_obs = int(meta.get("n_observations", 0) or 0)
-        n_feat = int(meta.get("n_features", 0) or 0)
-        n_cls = int(meta.get("n_classes", 2) or 2)
         if n_obs < min_samples or n_feat < 1 or n_feat > max_features or n_cls < 2 or n_cls > max_classes:
             continue
         out.append((ds_dir.name, data_path, n_cls))
@@ -72,7 +135,7 @@ def eval_pmlb_dataset(
     df = pd.read_csv(data_path, sep="\t", compression="gzip")
     target_col = "target" if "target" in df.columns else df.columns[-1]
     feature_cols = [c for c in df.columns if c != target_col]
-    X = df[feature_cols].to_numpy(dtype=np.float64)
+    X = df[feature_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
     y = df[target_col].to_numpy()
 
     # Keep only finite rows.
@@ -93,10 +156,15 @@ def eval_pmlb_dataset(
         X, y, test_size=0.25, random_state=seed, stratify=y
     )
     if len(X_tr) > max_samples:
-        rng = np.random.default_rng(seed)
-        idx = rng.choice(len(X_tr), size=max_samples, replace=False)
-        X_tr = X_tr[idx]
-        y_tr = y_tr[idx]
+        try:
+            X_tr, _, y_tr, _ = train_test_split(
+                X_tr, y_tr, train_size=max_samples, random_state=seed, stratify=y_tr
+            )
+        except ValueError:
+            rng = np.random.default_rng(seed)
+            idx = rng.choice(len(X_tr), size=max_samples, replace=False)
+            X_tr = X_tr[idx]
+            y_tr = y_tr[idx]
 
     classes = np.unique(y_tr)
     n_classes = len(classes)
@@ -213,7 +281,7 @@ def main() -> int:
     if not datasets:
         raise RuntimeError(
             f"No PMLB classification datasets found in '{args.pmlb_dir}' "
-            f"(checked for <dataset>/metadata.yaml + <dataset>.tsv.gz)."
+            f"(checked for <dataset>/summary_stats.tsv or <dataset>/metadata.yaml + <dataset>.tsv.gz)."
         )
     if args.smoke:
         # Pick 2 binary + 2 multiclass datasets for smoke testing.

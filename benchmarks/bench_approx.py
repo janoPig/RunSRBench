@@ -11,7 +11,6 @@ import warnings
 
 import numpy as np
 from joblib import Parallel, delayed
-from scipy.special import erf
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -23,6 +22,16 @@ from benchmarks.common import load_extra_params, parse_time_limit, regression_me
 def _sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-x))
 
+
+def _erf(x: np.ndarray) -> np.ndarray:
+    # Lazily import scipy.special.erf inside a plain function instead of binding
+    # the C ufunc in __main__: numpy/scipy ufuncs reduce by bare name, causing
+    # cloudpickle/loky workers to fail with AttributeError on popen_loky_posix.
+    from scipy.special import erf
+
+    return np.asarray(erf(x), dtype=np.float64)
+
+
 FUNCTIONS = [
     ("sin_0_pi2", 0.0, math.pi / 2.0, np.sin),
     ("cos_0_pi2", 0.0, math.pi / 2.0, np.cos),
@@ -33,7 +42,7 @@ FUNCTIONS = [
     ("tanh_m2_2", -2.0, 2.0, np.tanh),
     ("atan_m1_1", -1.0, 1.0, np.arctan),
     ("sigmoid_m4_4", -4.0, 4.0, _sigmoid),
-    ("erf_m2_2", -2.0, 2.0, erf),
+    ("erf_m2_2", -2.0, 2.0, _erf),
 ]
 FUNC_MAP = {name: fn for name, _, _, fn in FUNCTIONS}
 
