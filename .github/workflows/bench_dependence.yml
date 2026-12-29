@@ -78,6 +78,7 @@ jobs:
       time_label: ${{ steps.plan.outputs.time_label }}
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 3
 
       - name: Plan benchmark run
         id: plan
@@ -111,6 +112,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 3
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -149,6 +151,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 3
       - id: setup-python
         uses: actions/setup-python@v5
         with:
