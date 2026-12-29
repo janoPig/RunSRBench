@@ -118,14 +118,16 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
         ),
     ),
     "gecco": SuiteAuditMeta(
-        tier="B",
-        tier_label="Tier B — Official Zenodo Competition + Custom 5-Axis Diagnostics",
-        upstream_submodule=None,
-        upstream_url="https://zenodo.org/records/8283005",
+        tier="A",
+        tier_label="Tier A — Verified Faithful (Official GECCO 2022 Zenodo 6842176 Data, Evaluator & Notebooks)",
+        upstream_submodule="upstream/srbench",
+        upstream_url="https://zenodo.org/records/6842176",
         notes=(
-            "Official SRBench Competition 2023 Zenodo train/test CSVs plus 5-property synthetic diagnostic "
-            "track (Rediscovery, FeatureSel, OOD Extrapolation, LocalOpt, Noise), in-run Ridge/RF/HistGB "
-            "baselines, untruncated equations, contract-tested."
+            "Downloads official GECCO 2022 SRBench Competition Zenodo 6842176 archive (Stage 0: 20 PMLB x 5 seeds, "
+            "Stage 1: 170 synthetic datasets across 5 properties, Stage 2: 3 NY COVID-19 tasks x 10 seeds), scores "
+            "with official zenodo/postprocessing/evaluation.py, merges target JSON results with all 2022 competitors, "
+            "and executes official stage0.ipynb, stage1.ipynb, and stage2_final_ratings.ipynb with minimal "
+            "Pandas 2 / Windows SIGALRM compatibility shims."
         ),
     ),
     "openml_ctr23": SuiteAuditMeta(
