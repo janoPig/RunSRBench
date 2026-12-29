@@ -65,13 +65,15 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
     ),
     "srbench2025": SuiteAuditMeta(
         tier="A",
-        tier_label="Tier A — Verified Faithful (Official 24 Datasets & 30 Seeds)",
-        upstream_submodule="upstream/srbench",
-        upstream_url="https://github.com/cavalab/srbench",
+        tier_label="Tier A — Verified Faithful (Official cavalab/srbench@srbench_2025 Evaluator, Feathers & Notebooks)",
+        upstream_submodule="upstream/srbench2025",
+        upstream_url="https://github.com/cavalab/srbench/tree/srbench_2025",
         notes=(
-            "Exact 12 Black-Box + 12 First-Principles PMLB roster and exact 30 SRBench seeds "
-            "(cavalab/srbench@srbench_2025), 75/25 split (max 10k train), in-run Ridge/RF/HistGB baselines, "
-            "untruncated equations, contract-tested."
+            "Executes official upstream/srbench2025/experiment/evaluate_model.py directly on the exact 12 Black-Box "
+            "+ 12 First-Principles PMLB datasets and official SEEDS[:30] (75/25 split, max_train=40000, scale_x=True, "
+            "scale_y=True, official SymPy model_size & simplicity), collates JSONs with the official 25-method Git LFS "
+            "results.feather files, and executes official perfprof_plots.ipynb, firstprinciples_results.ipynb, "
+            "blackbox_results.ipynb, and statistical_comparisons.ipynb."
         ),
     ),
     "odebench": SuiteAuditMeta(

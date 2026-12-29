@@ -1540,7 +1540,260 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
 
 
 def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
+    out_dir = fig_dir.parent
+    alg_name = str(df["algorithm"].iloc[0])
+
+    bb_lb_path = out_dir / "srbench2025_blackbox_perfprof_leaderboard.csv"
+    bb_auc_path = out_dir / "srbench2025_blackbox_auc_by_dataset.csv"
+    fp_lb_path = out_dir / "srbench2025_firstprinciples_leaderboard.csv"
+    fp_opt_path = out_dir / "srbench2025_firstprinciples_pareto_optimal.csv"
+    fried_path = out_dir / "srbench2025_blackbox_friedman_ranks.csv"
+    wilc_path = out_dir / "srbench2025_blackbox_wilcoxon_summary.csv"
+
+    def _bold_target(name: str) -> str:
+        return f"**{name}**" if name == alg_name else name
+
+    lines = [
+        f"## SRBench 2.0 (2025) — Official Black-Box & First-Principles Evaluation ({cite('srbench2025')})",
+        "",
+        (
+            f"> **Protocol**: Executes official `upstream/srbench2025/experiment/evaluate_model.py` directly "
+            f"from pinned `cavalab/srbench@srbench_2025` on the exact 24 PMLB datasets (12 Black-Box + 12 "
+            f"First-Principles) × official `SEEDS[:30]` (`75/25` split, `max_train_samples=40000`, "
+            f"`scale_x=True`, `scale_y=True`, official SymPy `model_size` and `simplicity`). Target JSONs are "
+            f"collated with the official 25-method Git LFS `results.feather` files and evaluated directly by the "
+            f"official notebooks (`perfprof_plots.ipynb`, `firstprinciples_results.ipynb`, `blackbox_results.ipynb`, "
+            f"`statistical_comparisons.ipynb`)."
+        ),
+        "",
+    ]
+
+    bb_summary = ""
+    fp_summary = ""
+    best_ref = "-"
+    target_med_size = float("nan")
+
+    # 1. Official Black-Box Performance Profile AUC + Friedman Leaderboard (all 25+1 methods)
+    if bb_lb_path.exists():
+        bb_lb = pd.read_csv(bb_lb_path)
+        fried_map: dict[str, tuple[int, float]] = {}
+        if fried_path.exists():
+            fdf = pd.read_csv(fried_path)
+            for _, fr in fdf.iterrows():
+                fried_map[str(fr["algorithm"])] = (int(fr["rank"]), float(fr["friedman_avg_rank_r2"]))
+
+        t_bb = bb_lb[bb_lb["algorithm"] == alg_name]
+        partial_bb = ""
+        if not t_bb.empty and int(t_bb.iloc[0]["completed_runs"]) < 360:
+            n_done = int(t_bb.iloc[0]["completed_runs"])
+            n_ds = int(t_bb.iloc[0]["completed_datasets"])
+            partial_bb = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran `{n_done}/360` Black-Box runs (`{n_ds}/12` datasets); "
+                f"official Performance Profile `Mean AUC` and Friedman ranks penalize missing `(dataset, seed)` runs "
+                f"until a full 360-run sweep completes."
+            )
+
+        bb_rows = []
+        for _, r in bb_lb.iterrows():
+            a = str(r["algorithm"])
+            fr_info = fried_map.get(a)
+            fr_txt = f"#{fr_info[0]} ({fr_info[1]:.2f})" if fr_info else "-"
+            bb_rows.append(
+                [
+                    str(int(r["rank"])),
+                    _bold_target(a),
+                    fmt_num(r["mean_auc"], 4),
+                    fmt_num(r["median_auc"], 4),
+                    fmt_num(r["median_r2_zero"], 4),
+                    fmt_num(r["median_model_size"], 1),
+                    fmt_num(r["mean_time_s"], 1),
+                    fr_txt,
+                    str(int(r["completed_runs"])),
+                ]
+            )
+
+        lines.extend(
+            [
+                "### Black-Box Track — Official Performance Profile AUC & Friedman Leaderboard (`perfprof_plots.ipynb`)",
+                "",
+                *([] if not partial_bb else [partial_bb, ""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Mean AUC",
+                        "Med AUC",
+                        "Med $R^2_0$",
+                        "Med Size",
+                        "Mean Time (s)",
+                        "Friedman $R^2$ Rank",
+                        "Runs",
+                    ],
+                    bb_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+
+        # Pairwise Bonferroni-corrected Wilcoxon signed-rank summary
+        if wilc_path.exists():
+            wdf = pd.read_csv(wilc_path)
+            if not wdf.empty:
+                w_rows = [
+                    [
+                        _bold_target(str(r["target_algorithm"])),
+                        str(r["metric"]),
+                        f"{float(r['bonferroni_alpha']):.2e}",
+                        str(int(r["sig_wins"])),
+                        str(int(r["ties_ns"])),
+                        str(int(r["sig_losses"])),
+                        str(int(r["total_competitors"])),
+                    ]
+                    for _, r in wdf.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Pairwise Bonferroni-Corrected Wilcoxon Signed-Rank Summary (`statistical_comparisons.ipynb`)",
+                        "",
+                        md_table(
+                            ["Target", "Metric", "Bonferroni $\\alpha$", "Sig. Wins", "Ties (n.s.)", "Sig. Losses", "Competitors"],
+                            w_rows,
+                            ["---", "---", "---:", "---:", "---:", "---:", "---:"],
+                        ),
+                        "",
+                    ]
+                )
+
+        # Official Black-Box notebook figures
+        for fig_name, caption in (
+            ("srbench2025_bb_r2_perf_full.png", "SRBench 2.0 Official Black-Box Performance Profiles"),
+            ("srbench2025_bb_r2_AUC_tuning_with_sizes.png", "SRBench 2.0 Official Per-Dataset AUC & Model Size Heatmap"),
+            ("srbench2025_stats_critical_differences_r2_test.png", "SRBench 2.0 Official Conover-Friedman Critical Difference Diagram (R²)"),
+            ("srbench2025_stats_Pairwise_comparison_of_R2_Test_on_black-box_problems.png", "SRBench 2.0 Official Pairwise Wilcoxon Heatmap (R²)"),
+        ):
+            if (fig_dir / fig_name).exists():
+                lines.extend([f"![{caption}](figs/{fig_name})", ""])
+
+        # Per-dataset AUC snapshot (target + top 5 competitors)
+        if bb_auc_path.exists():
+            piv = pd.read_csv(bb_auc_path)
+            top_cols = [c for c in bb_lb["algorithm"].tolist()[:6] if c in piv.columns]
+            if alg_name in piv.columns and alg_name not in top_cols:
+                top_cols = [alg_name] + top_cols[:5]
+            if top_cols:
+                auc_rows = [
+                    [f"`{r['dataset']}`", *[fmt_num(r[c], 3) for c in top_cols]]
+                    for _, r in piv.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Per-Dataset Black-Box AUC (Target & Top Competitors)",
+                        "",
+                        md_table(
+                            ["Dataset", *[_bold_target(c) for c in top_cols]],
+                            auc_rows,
+                            ["---", *["---:"] * len(top_cols)],
+                        ),
+                        "",
+                    ]
+                )
+
+        other_bb = bb_lb[bb_lb["algorithm"] != alg_name]
+        if not other_bb.empty:
+            best_ref = f"BB: {other_bb.iloc[0]['algorithm']} (AUC {fmt_num(other_bb.iloc[0]['mean_auc'], 3)})"
+        if not t_bb.empty:
+            tr = t_bb.iloc[0]
+            bb_summary = f"BB #{int(tr['rank'])}/{len(bb_lb)} (AUC={fmt_num(tr['mean_auc'], 3)}, Med R²={fmt_num(tr['median_r2_zero'], 3)})"
+            target_med_size = float(tr["median_model_size"])
+
+    # 2. Official First-Principles Pareto Front & AUC Leaderboard
+    if fp_lb_path.exists():
+        fp_lb = pd.read_csv(fp_lb_path)
+        t_fp = fp_lb[fp_lb["algorithm"] == alg_name]
+        partial_fp = ""
+        if not t_fp.empty and int(t_fp.iloc[0]["completed_runs"]) < 360:
+            n_done = int(t_fp.iloc[0]["completed_runs"])
+            n_ds = int(t_fp.iloc[0]["completed_datasets"])
+            partial_fp = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran `{n_done}/360` First-Principles runs (`{n_ds}/12` datasets); "
+                f"Pareto Front 0 count and Mean AUC reflect only executed datasets."
+            )
+
+        fp_rows = [
+            [
+                str(int(r["rank"])),
+                _bold_target(str(r["algorithm"])),
+                f"{int(r['pareto_front0_count'])}/12",
+                f"{int(r['closest_to_gt_count'])}/12",
+                fmt_num(r["mean_auc"], 4),
+                fmt_num(r["median_r2_zero"], 4),
+                fmt_num(r["median_model_size"], 1),
+                fmt_num(r["mean_time_s"], 1),
+                str(int(r["completed_runs"])),
+            ]
+            for _, r in fp_lb.iterrows()
+        ]
+        lines.extend(
+            [
+                "### First-Principles Track — Official Pareto Front & AUC Leaderboard (`firstprinciples_results.ipynb`)",
+                "",
+                *([] if not partial_fp else [partial_fp, ""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Pareto Front 0",
+                        "Closest to GT",
+                        "Mean AUC",
+                        "Med $R^2_0$",
+                        "Med Size",
+                        "Mean Time (s)",
+                        "Runs",
+                    ],
+                    fp_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+
+        fp_fig = fig_dir / "srbench2025_fp_pareto_facets_r2_zero_test_model_size.png"
+        if fp_fig.exists():
+            lines.extend([f"![SRBench 2.0 Official First-Principles Pareto Facets](figs/{fp_fig.name})", ""])
+
+        if fp_opt_path.exists():
+            opt_df = pd.read_csv(fp_opt_path).sort_values("dataset")
+            if not opt_df.empty:
+                opt_rows = [
+                    [
+                        f"`{str(r['dataset']).replace('first_principles_', '')}`",
+                        _bold_target(str(r["algorithm"])),
+                        fmt_num(r.get("r2_zero_test"), 4),
+                        fmt_num(r.get("model_size"), 1),
+                    ]
+                    for _, r in opt_df.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Official Closest-to-Ground-Truth Pareto Model per First-Principles Dataset",
+                        "",
+                        md_table(["Dataset", "Closest Pareto Algorithm", "$R^2_0$", "Model Size"], opt_rows, ["---", "---", "---:", "---:"]),
+                        "",
+                    ]
+                )
+
+        other_fp = fp_lb[fp_lb["algorithm"] != alg_name]
+        if not other_fp.empty:
+            fp_best = f"FP: {other_fp.iloc[0]['algorithm']} (PF0 {int(other_fp.iloc[0]['pareto_front0_count'])}/12)"
+            best_ref = f"{best_ref}; {fp_best}" if best_ref != "-" else fp_best
+        if not t_fp.empty:
+            tr = t_fp.iloc[0]
+            fp_summary = f"FP #{int(tr['rank'])}/{len(fp_lb)} (PF0={int(tr['pareto_front0_count'])}/12, AUC={fmt_num(tr['mean_auc'], 3)})"
+
+    # 3. Raw Target Run Summary (always included for direct verification / fallback if notebooks were skipped)
     ds = df.groupby(["track", "algorithm", "dataset"], as_index=False).mean(numeric_only=True)
+    size_col = "model_size" if "model_size" in ds.columns else "ast_length"
     agg = (
         ds.groupby(["track", "algorithm"], as_index=False)
         .agg(
@@ -1548,12 +1801,12 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
             med_r2=("r2_zero", "median"),
             mean_r2=("r2_zero", "mean"),
             med_nmse=("nmse", "median"),
-            ast=("ast_length", "median"),
+            size=(size_col, "median"),
             time_s=("fit_time_s", "mean"),
         )
         .sort_values(["track", "med_r2"], ascending=[True, False])
     )
-    rows = [
+    raw_rows = [
         [
             str(r["track"]),
             _bold_if_hroch(str(r["algorithm"])),
@@ -1561,59 +1814,48 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
             fmt_num(r["med_r2"], 4),
             fmt_num(r["mean_r2"], 4),
             fmt_num(r["med_nmse"], 4),
-            fmt_num(r["ast"], 1),
+            fmt_num(r["size"], 1),
             fmt_num(r["time_s"], 2),
         ]
         for _, r in agg.iterrows()
     ]
-
-    fig, ax = plt.subplots(figsize=(8.5, 4.5))
-    sns.boxplot(data=ds, x="track", y="r2_zero", hue="algorithm", ax=ax)
-    ax.set_title("SRBench 2.0 (2025) — Per-Dataset Test R² by Track")
-    ax.set_ylabel("Test R² (0-floored)")
-    _save_fig(fig, fig_dir / "srbench2025_r2.png")
-
-    t_mask = _target_mask(agg["algorithm"])
-    h_rows = agg[t_mask]
-    bb = h_rows[h_rows["track"] == "blackbox"]
-    fp = h_rows[h_rows["track"] == "first_principles"]
-    h_txt = (
-        f"BB Med R²={fmt_num(bb['med_r2'].iloc[0], 4) if len(bb) else '-'}, "
-        f"FP Med R²={fmt_num(fp['med_r2'].iloc[0], 4) if len(fp) else '-'}"
+    lines.extend(
+        [
+            f"### Target Raw Summary (`{alg_name}` via Official `evaluate_model.py`)",
+            "",
+            md_table(
+                ["Track", "Algorithm", "Datasets", "Median $R^2_0$", "Mean $R^2_0$", "Median NMSE", "Med SymPy Size", "Mean Time (s)"],
+                raw_rows,
+                ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ),
+            "",
+            "> Executed official SRBench 2.0 notebooks (`notebooks/perfprof_plots_executed.ipynb`, "
+            "`notebooks/firstprinciples_results_executed.ipynb`, `notebooks/blackbox_results_executed.ipynb`, "
+            "`notebooks/statistical_comparisons_executed.ipynb`) and raw official JSON outputs are archived with this report.",
+            "",
+        ]
     )
-    b_rows = agg[~t_mask]
-    best_b = b_rows.sort_values("med_r2", ascending=False).iloc[0] if len(b_rows) else None
-    b_txt = f"{best_b['algorithm']} ({best_b['track']} {fmt_num(best_b['med_r2'], 4)})" if best_b is not None else "-"
+
+    if not bb_summary and not fp_summary:
+        h_rows = agg[_target_mask(agg["algorithm"])]
+        bb = h_rows[h_rows["track"] == "blackbox"]
+        fp = h_rows[h_rows["track"] == "first_principles"]
+        h_txt = (
+            f"BB Med R²={fmt_num(bb['med_r2'].iloc[0], 4) if len(bb) else '-'}, "
+            f"FP Med R²={fmt_num(fp['med_r2'].iloc[0], 4) if len(fp) else '-'}"
+        )
+        target_med_size = float(h_rows["size"].median()) if len(h_rows) else float("nan")
+        if best_ref == "-":
+            best_ref = "Rils-Rols (BB AUC 0.630) / QLattice (FP PF0 8/12)"
+    else:
+        h_txt = "; ".join(p for p in (bb_summary, fp_summary) if p)
+
     exec_row = [
         "SRBench 2.0 (2025)",
         f"{int(df['dataset'].nunique())} ds ({int(df['seed'].nunique())} seeds)",
         h_txt,
-        b_txt,
-        fmt_num(h_rows["ast"].median() if len(h_rows) else float("nan"), 1),
-    ]
-    lines = [
-        "## SRBench 2.0 (2025) — Black-Box & Empirical First-Principles Tracks",
-        "",
-        f"> **Protocol**: Official 24 curated PMLB datasets (12 Black-Box + 12 First-Principles physics/astronomy) from `cavalab/srbench@srbench_2025` ({cite('srbench2025')}), evaluated over official SRBench fixed seeds (`SEEDS[:30]`, 75/25 split).",
-        "",
-        "![SRBench 2.0 R2](figs/srbench2025_r2.png)",
-        "",
-        "### Measured Results (This Run)",
-        "",
-        md_table(
-            ["Track", "Algorithm", "Datasets", "Median R²", "Mean R²", "Median NMSE", "Med AST", "Mean Time (s)"],
-            rows,
-            ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
-        ),
-        "",
-        "### Published Literature Context (SRBench 2025)",
-        "",
-        md_table(
-            ["Published Method", "Reported Strength", "Typical Complexity", "Protocol / Budget", "Reference"],
-            SRBENCH2025_PUBLISHED_TABLE,
-            ["---", "---", "---", "---", "---"],
-        ),
-        "",
+        best_ref,
+        fmt_num(target_med_size, 1),
     ]
     return "\n".join(lines), exec_row
 

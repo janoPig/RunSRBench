@@ -14,3 +14,7 @@
 [submodule "upstream/odeformer"]
 	path = upstream/odeformer
 	url = https://github.com/sdascoli/odeformer.git
+[submodule "upstream/srbench2025"]
+	path = upstream/srbench2025
+	url = https://github.com/cavalab/srbench.git
+	branch = srbench_2025

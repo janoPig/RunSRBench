@@ -50,6 +50,7 @@ Each benchmark's status is centrally maintained in `benchmarks/audit.py` and doc
 
 - `upstream/` — pinned official upstream repositories as git submodules:
   - `upstream/srbench` (`janoPig/srbench@git_workflow`, fork of `cavalab/srbench`)
+  - `upstream/srbench2025` (`cavalab/srbench@srbench_2025`, official SRBench 2.0 evaluator, 25-method feathers & notebooks)
   - `upstream/llm-srbench` (`deep-symbolic-mathematics/llm-srbench`)
   - `upstream/pisr` (`ChenxiHeCam/Physics_Informed_Symbolic_Regression`)
   - `upstream/odeformer` (`sdascoli/odeformer`, official ODEBench 63-ODE dataset)
@@ -65,6 +66,7 @@ Each benchmark's status is centrally maintained in `benchmarks/audit.py` and doc
 git submodule update --init --depth 1 upstream/pisr
 git submodule update --init --depth 1 upstream/llm-srbench
 git submodule update --init --depth 1 upstream/srbench
+GIT_LFS_SKIP_SMUDGE=1 git submodule update --init upstream/srbench2025
 git submodule update --init --depth 1 upstream/odeformer
 git submodule update --init --depth 1 upstream/srsd-benchmark
 
