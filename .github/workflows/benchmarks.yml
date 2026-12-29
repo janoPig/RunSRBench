@@ -89,7 +89,7 @@ on:
         type: boolean
         default: true
       run_gecco:
-        description: "GECCO 2022 SRBench Competition (Zenodo 6842176 Stage 0/1/2 + official notebooks)"
+        description: "GECCO 2022 SRBench Competition (Zenodo 6842176 Stage 0/1 + official notebooks)"
         required: false
         type: boolean
         default: true
@@ -405,7 +405,7 @@ jobs:
             "${CACHE_ROOT}/venv/bin/python" scripts/eval_gecco2022_notebooks.py \
               --cache-dir "${CACHE_ROOT}/gecco2022" \
               --results-dir "${RUNNER_TEMP}/all_raw" \
-              --stages "0,1,2" \
+              --stages "0,1" \
               --out-dir "${RUNNER_TEMP}/report"
           fi
       - name: Generate unified BENCHMARK_REPORT.md, plots, notebook, and Job Summary

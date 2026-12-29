@@ -14,7 +14,7 @@ on:
         default: "1s"
       stages:
         type: string
-        default: "0,1,2"
+        default: "0,1"
       num_shards:
         type: string
         default: "4"
@@ -52,10 +52,10 @@ on:
         type: string
         default: "1s"
       stages:
-        description: Official GECCO 2022 stages to run and evaluate (comma-separated subset of 0,1,2)
+        description: Official GECCO 2022 stages to run and evaluate (default 0,1; Stage 2 optional — had manual expert ratings)
         required: false
         type: string
-        default: "0,1,2"
+        default: "0,1"
       num_shards:
         description: Parallel GitHub runner shards (each shard uses all 4 runner vCPUs)
         required: true
@@ -112,7 +112,7 @@ jobs:
           echo "time_label=${TIME_LABEL}" >> "$GITHUB_OUTPUT"
           STAGES="${{ inputs.stages }}"
           if [ -z "${STAGES}" ]; then
-            STAGES="0,1,2"
+            STAGES="0,1"
           fi
           echo "stages=${STAGES}" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.smoke_test }}" = "true" ]; then
@@ -242,7 +242,7 @@ jobs:
           pattern: bench_gecco*
           merge-multiple: true
           path: ${{ runner.temp }}/all_raw
-      - name: Evaluate official Zenodo 6842176 notebooks (stage0, stage1, stage2)
+      - name: Evaluate official Zenodo 6842176 notebooks (stage0, stage1 + bugfix)
         run: |
           "${CACHE_ROOT}/venv/bin/python" scripts/eval_gecco2022_notebooks.py \
             --cache-dir "${CACHE_ROOT}/gecco2022" \

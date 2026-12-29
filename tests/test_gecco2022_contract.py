@@ -30,7 +30,12 @@ from benchmarks.bench_gecco import (
     load_stage1_dataset,
     load_stage2_dataset,
 )
-from scripts.eval_gecco2022_notebooks import _patch_cell_for_pandas2, _prepare_working_zenodo
+from scripts.eval_gecco2022_notebooks import (
+    _patch_cell_for_pandas2,
+    _prepare_working_zenodo,
+    execute_official_notebook,
+    rescore_featureselection_json_dir,
+)
 
 
 # Minimal faithful subset of Zenodo 6842176 `zenodo/postprocessing/evaluation.py` for offline unit tests
@@ -275,4 +280,67 @@ def test_prepare_working_zenodo_excludes_withdrawn_2022_hroch(tmp_path: Path):
     assert "197_cpu_act_HROCH_24305.json" not in jsons
     assert "197_cpu_act_operon_24305.json" in jsons
     assert "197_cpu_act_HROCH2_1s_24305.json" in jsons
+
+
+def test_rescore_featureselection_json_dir_uses_true_noise_x11_to_x20(tmp_path: Path):
+    s1 = tmp_path / "results_stage1"
+    (s1 / "2082_featureselection_easy_data" / "perfect").mkdir(parents=True)
+    (s1 / "2082_featureselection_easy_data" / "noisy").mkdir(parents=True)
+    (s1 / "2082_localopt_easy_data" / "other").mkdir(parents=True)
+
+    p_perf = s1 / "2082_featureselection_easy_data" / "perfect" / "2082_featureselection_easy_data_perfect_24305.json"
+    p_noisy = s1 / "2082_featureselection_easy_data" / "noisy" / "2082_featureselection_easy_data_noisy_24305.json"
+    p_other = s1 / "2082_localopt_easy_data" / "other" / "2082_localopt_easy_data_other_24305.json"
+
+    p_perf.write_text(
+        json.dumps({"symbolic_model": "0.11*x1**3 + 0.91*x2*x3 + 0.68*x4*x5 + 0.26*x6**2*x7 + 0.13*x8*x9*x10", "feature_absence_score": 0.5}),
+        encoding="utf-8",
+    )
+    p_noisy.write_text(
+        json.dumps({"symbolic_model": "x1 + x11 + x15 + x20", "feature_absence_score": 0.9}),
+        encoding="utf-8",
+    )
+    p_other.write_text(
+        json.dumps({"symbolic_model": "x1 + x6", "feature_absence_score": 0.67}),
+        encoding="utf-8",
+    )
+
+    n = rescore_featureselection_json_dir(s1)
+    assert n == 2
+    d_perf = json.loads(p_perf.read_text(encoding="utf-8"))
+    d_noisy = json.loads(p_noisy.read_text(encoding="utf-8"))
+    d_other = json.loads(p_other.read_text(encoding="utf-8"))
+    assert d_perf["feature_absence_score"] == 1.0
+    assert d_perf["feature_absence_score_official_buggy"] == 0.5
+    assert d_noisy["feature_absence_score"] == 0.7
+    assert d_other["feature_absence_score"] == 0.67  # untouched
+
+
+def test_execute_official_notebook_captures_trailing_expr_execute_result(tmp_path: Path):
+    nb = {
+        "cells": [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": ["import pandas as pd\n", "df = pd.DataFrame({'a': [1, 2]})\n", "df\n"],
+            }
+        ],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    nb_in = tmp_path / "mini.ipynb"
+    nb_out = tmp_path / "mini_executed.ipynb"
+    nb_in.write_text(json.dumps(nb), encoding="utf-8")
+
+    ns, figs = execute_official_notebook(nb_in, tmp_path, tmp_path / "figs", "mini", nb_out)
+    assert figs == [] and "df" in ns
+    out_nb = json.loads(nb_out.read_text(encoding="utf-8"))
+    outs = out_nb["cells"][0]["outputs"]
+    assert any(o.get("output_type") == "execute_result" for o in outs)
+    er = next(o for o in outs if o.get("output_type") == "execute_result")
+    assert "text/plain" in er["data"] and "text/html" in er["data"]
+
 

@@ -592,8 +592,8 @@ def main() -> int:
     parser.add_argument(
         "--stages",
         type=str,
-        default="0,1,2",
-        help="Comma-separated GECCO 2022 stages to run (subset of 0,1,2)",
+        default="0,1",
+        help="Comma-separated GECCO 2022 stages to run (default: 0,1; optional: 0,1,2)",
     )
     parser.add_argument(
         "--algorithm-name",

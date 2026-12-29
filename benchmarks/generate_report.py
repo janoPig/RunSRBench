@@ -857,6 +857,8 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     lb0_path = out_dir / "gecco2022_stage0_leaderboard.csv"
     lb1_path = out_dir / "gecco2022_stage1_leaderboard.csv"
     lb1_task_path = out_dir / "gecco2022_stage1_by_task.csv"
+    lb1_fix_path = out_dir / "gecco2022_stage1_bugfixed_leaderboard.csv"
+    lb1_fix_task_path = out_dir / "gecco2022_stage1_bugfixed_by_task.csv"
     obj2_path = out_dir / "gecco2022_stage2_objective.csv"
     exp2_path = out_dir / "gecco2022_stage2_expert_baseline.csv"
 
@@ -866,10 +868,10 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         (
             f"> **Protocol**: Transparently downloads the official SRBench Competition 2022 Zenodo archive "
             f"({cite('gecco2022_zenodo')}, `srbench_competition_results.zip`), fits `{alg_name}` on the exact "
-            f"official Stage 0 (20 PMLB datasets × 5 seeds), Stage 1 (170 synthetic datasets across 5 properties), "
-            f"and Stage 2 (3 NY COVID-19 14-day forecasting tasks × 10 seeds), scores models with official "
-            f"`zenodo/postprocessing/evaluation.py`, merges the resulting JSON files with all 2022 competitors, "
-            f"and executes the official Zenodo notebooks (`stage0.ipynb`, `stage1.ipynb`, `stage2_final_ratings.ipynb`)."
+            f"official Stage 0 (20 PMLB datasets × 5 seeds) and Stage 1 (170 synthetic datasets across 5 properties; "
+            f"Stage 2 is optional since 2022 human expert ratings are unavailable for new methods), scores models "
+            f"with official `zenodo/postprocessing/evaluation.py`, merges the resulting JSON files with all 2022 "
+            f"competitors, and executes the official Zenodo notebooks (`stage0.ipynb`, `stage1.ipynb`)."
         ),
         "",
     ]
@@ -877,11 +879,14 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     def _bold_target(name: str) -> str:
         return f"**{name}**" if name == alg_name else name
 
-    # 1. Stage 1 Synthetic Track (Official Harmonic-Mean Leaderboard from stage1.ipynb)
-    best_ref = "QLattice (hmean 6.28)"
-    eval_summary = ""
-    if lb1_path.exists():
-        lb1 = pd.read_csv(lb1_path)
+    def _render_stage1_block(
+        title: str,
+        note: str,
+        csv_path: Path,
+        task_csv_path: Path,
+        fig_name: str,
+    ) -> tuple[str, str]:
+        lb = pd.read_csv(csv_path)
         s1_rows = [
             [
                 str(int(r["rank"])),
@@ -893,22 +898,22 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
                 fmt_num(r["median_r2_test"], 4),
                 str(int(r["completed_tasks"])) if pd.notna(r["completed_tasks"]) else "-",
             ]
-            for _, r in lb1.iterrows()
+            for _, r in lb.iterrows()
         ]
-        t_s1_check = lb1[lb1["algorithm"] == alg_name]
-        s1_partial_note = ""
-        if not t_s1_check.empty and pd.notna(t_s1_check.iloc[0]["completed_tasks"]) and int(t_s1_check.iloc[0]["completed_tasks"]) < 150:
-            n_done = int(t_s1_check.iloc[0]["completed_tasks"])
-            s1_partial_note = (
+        t_chk = lb[lb["algorithm"] == alg_name]
+        partial_note = ""
+        if not t_chk.empty and pd.notna(t_chk.iloc[0]["completed_tasks"]) and int(t_chk.iloc[0]["completed_tasks"]) < 150:
+            n_done = int(t_chk.iloc[0]["completed_tasks"])
+            partial_note = (
                 f"> **Smoke / Partial Run Note**: `{alg_name}` ran on `{n_done}/160` deduplicated Stage 1 tasks; "
-                f"rankings against full 160-task 2022 competitors are indicative only until a full run completes.\n\n"
+                f"rankings against full 160-task 2022 competitors are indicative only until a full run completes."
             )
         lines.extend(
             [
-                "### Stage 1 — Synthetic Track Official Leaderboard (`stage1.ipynb`)",
+                f"### {title}",
                 "",
-                *([] if not s1_partial_note else [s1_partial_note.rstrip()]),
-                *([] if not s1_partial_note else [""]),
+                *([] if not note else [note, ""]),
+                *([] if not partial_note else [partial_note, ""]),
                 md_table(
                     [
                         "Rank",
@@ -926,41 +931,77 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
                 "",
             ]
         )
-
-        # Include official stage1.ipynb overview figure if generated
-        stage1_overview = fig_dir / "gecco2022_stage1_cell19_fig1.png"
-        if stage1_overview.exists():
-            lines.extend([f"![GECCO 2022 Stage 1 Official Notebook Plot](figs/{stage1_overview.name})", ""])
-
-        if lb1_task_path.exists():
-            bt = pd.read_csv(lb1_task_path)
+        fig_p = fig_dir / fig_name
+        if fig_p.exists():
+            lines.extend([f"![{title}](figs/{fig_p.name})", ""])
+        if task_csv_path.exists():
+            bt = pd.read_csv(task_csv_path)
             piv = bt.pivot(index="algorithm", columns="task", values="hmean_score")
             task_cols = [c for c in ("exact_formula", "extrapolation", "featureselection", "localopt", "noise") if c in piv.columns]
-            ordered_algs = [a for a in lb1["algorithm"].tolist() if a in piv.index]
+            ordered_algs = [a for a in lb["algorithm"].tolist() if a in piv.index]
             bt_rows = [
                 [_bold_target(str(a)), *[fmt_num(piv.loc[a, c], 2) for c in task_cols]]
                 for a in ordered_algs
             ]
             lines.extend(
                 [
-                    "#### Stage 1 Per-Property Harmonic Mean (`stage1.ipynb`)",
+                    f"#### Per-Property Harmonic Mean ({title})",
                     "",
-                    md_table(
-                        ["Algorithm", *task_cols],
-                        bt_rows,
-                        ["---", *["---:"] * len(task_cols)],
-                    ),
+                    md_table(["Algorithm", *task_cols], bt_rows, ["---", *["---:"] * len(task_cols)]),
                     "",
                 ]
             )
 
-        t_s1 = lb1[lb1["algorithm"] == alg_name]
-        other_s1 = lb1[lb1["algorithm"] != alg_name]
-        if not other_s1.empty:
-            best_ref = f"{other_s1.iloc[0]['algorithm']} (hmean {fmt_num(other_s1.iloc[0]['hmean_score'], 2)})"
-        if not t_s1.empty:
-            tr = t_s1.iloc[0]
-            eval_summary = f"Stage 1 #{int(tr['rank'])}/{len(lb1)} (hmean={fmt_num(tr['hmean_score'], 2)}, Med R²={fmt_num(tr['median_r2_test'], 4)})"
+        other = lb[lb["algorithm"] != alg_name]
+        ref_str = (
+            f"{other.iloc[0]['algorithm']} (hmean {fmt_num(other.iloc[0]['hmean_score'], 2)})"
+            if not other.empty
+            else "QLattice (hmean 6.28)"
+        )
+        sum_str = ""
+        if not t_chk.empty:
+            tr = t_chk.iloc[0]
+            sum_str = f"Stage 1 #{int(tr['rank'])}/{len(lb)} (hmean={fmt_num(tr['hmean_score'], 2)}, Med R²={fmt_num(tr['median_r2_test'], 4)})"
+        return sum_str, ref_str
+
+    # 1. Stage 1 Synthetic Track: show bug-fixed featureselection leaderboard + official unmodified leaderboard
+    best_ref = "QLattice (hmean 6.28)"
+    eval_summary = ""
+    if lb1_fix_path.exists():
+        bugfix_note = (
+            "> **Verified `featureselection` Evaluator Bugfix (All Competitors Re-Scored Fairly)**: "
+            "In Zenodo 6842176, all `*_featureselection_*` CSVs were generated from "
+            "`y = 0.11*x1^3 + 0.91*x2*x3 + 0.68*x4*x5 + 0.26*x6^2*x7 + 0.13*x8*x9*x10 + noise` "
+            "(true relevant features = contiguous `x1..x10`, test $R^2 = 0.973$; true noise features = `x11..x20`). "
+            "Original `evaluation.py` erroneously marked odd-indexed `x2, x4, x6, x8, x10, ...` as irrelevant "
+            "(capping any exact model at `feature_absence_score = 0.50`). Here **every** competitor's Zenodo JSON "
+            "(`symbolic_model`) is uniformly re-scored against the verified noise features `x11..x20` and ranked by "
+            "the unmodified `stage1.ipynb` notebook (`stage1_bugfixed_executed.ipynb`)."
+        )
+        eval_summary, best_ref = _render_stage1_block(
+            "Stage 1 — Synthetic Track Leaderboard (Bug-Fixed `featureselection`: `x11..x20` noise)",
+            bugfix_note,
+            lb1_fix_path,
+            lb1_fix_task_path,
+            "gecco2022_stage1_bugfixed_cell19_fig1.png",
+        )
+
+    if lb1_path.exists():
+        orig_summary, orig_ref = _render_stage1_block(
+            "Stage 1 — Official Unmodified `stage1.ipynb` Leaderboard (Original 2022 Scoring)",
+            "> *1:1 historical reproduction of the unmodified Zenodo 6842176 `stage1.ipynb` scoring (including the original `featureselection` index mismatch).*",
+            lb1_path,
+            lb1_task_path,
+            "gecco2022_stage1_cell19_fig1.png",
+        )
+        if not eval_summary:
+            eval_summary, best_ref = orig_summary, orig_ref
+        elif orig_summary:
+            # Show both bug-fixed and unmodified official hmean in executive summary
+            lb_orig = pd.read_csv(lb1_path)
+            t_orig = lb_orig[lb_orig["algorithm"] == alg_name]
+            if not t_orig.empty:
+                eval_summary += f" [orig: {fmt_num(t_orig.iloc[0]['hmean_score'], 2)}]"
 
     # 2. Stage 0 Qualification Track (from stage0.ipynb)
     if lb0_path.exists():
@@ -1013,7 +1054,7 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         if stage0_fig.exists():
             lines.extend([f"![GECCO 2022 Stage 0 Qualification Plot](figs/{stage0_fig.name})", ""])
 
-    # 3. Stage 2 Real-World NY COVID-19 Track (from stage2_final_ratings.ipynb)
+    # 3. Stage 2 Real-World NY COVID-19 Track (optional — rendered only if Stage 2 ran)
     if obj2_path.exists():
         obj2 = pd.read_csv(obj2_path)
         agg2 = (
@@ -1127,7 +1168,7 @@ def section_gecco(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         ]
     )
 
-    if not lb1_path.exists():
+    if not lb1_path.exists() and not lb1_fix_path.exists():
         ds = df.groupby(["track", "algorithm", "dataset"], as_index=False).mean(numeric_only=True)
         fig, ax = plt.subplots(figsize=(8, max(3.5, 0.75 * ds["track"].nunique())))
         sns.boxplot(data=ds, y="track", x="r2_zero", hue="track", legend=False, palette="flare_r", ax=ax)
