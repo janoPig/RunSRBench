@@ -55,6 +55,7 @@ Each benchmark's status is centrally maintained in `benchmarks/audit.py` and doc
   - `upstream/pisr` (`ChenxiHeCam/Physics_Informed_Symbolic_Regression`)
   - `upstream/odeformer` (`sdascoli/odeformer`, official ODEBench 63-ODE dataset)
   - `upstream/srsd-benchmark` (`omron-sinicx/srsd-benchmark`, official NED tree-edit-distance evaluator)
+  - `upstream/digen` (`EpistasisLab/digen`, official DIGEN 40 datasets, `Benchmark.evaluate()`, 8-method `chartsdata.pkl`, & GT formulas)
 - `benchmarks/` — benchmark runners, `common.py`, `audit.py`, `literature_baselines.py`, `generate_report.py`
 - `scripts/` — `prepare_srbench.py`, `install_target_repo.sh`, `summarize_results.py`, `run_notebook.py`
 - `tests/` — evaluator contract and integrity `pytest` suites
@@ -69,6 +70,7 @@ git submodule update --init --depth 1 upstream/srbench
 GIT_LFS_SKIP_SMUDGE=1 git submodule update --init upstream/srbench2025
 git submodule update --init --depth 1 upstream/odeformer
 git submodule update --init --depth 1 upstream/srsd-benchmark
+git submodule update --init --depth 1 upstream/digen
 
 # 2. Run all evaluator contract tests (< 15 s):
 python -m pytest tests -v

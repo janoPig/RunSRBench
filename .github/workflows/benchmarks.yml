@@ -99,7 +99,7 @@ on:
         type: boolean
         default: true
       run_digen:
-        description: "DIGEN (40 nonlinear binary classification datasets x 10-fold CV)"
+        description: "DIGEN (Official EpistasisLab/digen — 40 datasets, 8 tuned baselines & GT check)"
         required: false
         type: boolean
         default: true
@@ -416,6 +416,12 @@ jobs:
         with:
           path: ${{ env.CACHE_ROOT }}/srbench2025_feathers
           key: srbench2025-feathers-dc3f6da-${{ env.CACHE_VERSION }}
+      - name: Init upstream/digen submodule (if digen ran)
+        if: inputs.run_digen
+        timeout-minutes: 5
+        run: |
+          git submodule update --init --depth 1 upstream/digen \
+            || git submodule update --init upstream/digen
       - uses: actions/download-artifact@v4
         with:
           pattern: bench_*
@@ -441,6 +447,15 @@ jobs:
               --results-dir "${RUNNER_TEMP}/all_raw" \
               --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
               --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
+              --out-dir "${RUNNER_TEMP}/report"
+          fi
+      - name: Evaluate official DIGEN 8-method comparison & plots (if digen ran)
+        if: inputs.run_digen
+        run: |
+          if [ -d "${RUNNER_TEMP}/all_raw/digen_json" ]; then
+            "${CACHE_ROOT}/venv/bin/python" scripts/eval_digen_official.py \
+              --upstream-dir "upstream/digen" \
+              --results-dir "${RUNNER_TEMP}/all_raw" \
               --out-dir "${RUNNER_TEMP}/report"
           fi
       - name: Generate unified BENCHMARK_REPORT.md, plots, notebook, and Job Summary

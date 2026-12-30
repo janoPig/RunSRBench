@@ -1,4 +1,4 @@
-name: "Benchmark: DIGEN (40 Binary Classification Datasets x 10-Fold CV)"
+name: "Benchmark: DIGEN (Official EpistasisLab/digen — 40 Datasets, 8-Method Baselines & GT Check)"
 
 on:
   workflow_call:
@@ -70,7 +70,7 @@ on:
         type: string
         default: "{}"
       smoke_test:
-        description: Quick verification on a minimal subset of datasets/folds
+        description: Quick verification on a minimal subset of datasets
         required: false
         type: boolean
         default: false
@@ -109,7 +109,7 @@ jobs:
           fi
           SHARD_LIST="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS}")"
           echo "num_shards=${N_SHARDS}" >> "$GITHUB_OUTPUT"
-          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT" 
+          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT"
 
       - id: setup-python
         uses: actions/setup-python@v5
@@ -131,20 +131,6 @@ jobs:
           "${CACHE_ROOT}/venv/bin/python" -m pip install --upgrade pip setuptools wheel
           "${CACHE_ROOT}/venv/bin/python" -m pip install --no-cache-dir -r requirements.txt
 
-      - name: Cache DIGEN repository
-        id: cache-digen
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/digen
-          key: digen-${{ env.CACHE_VERSION }}
-
-      - name: Clone DIGEN datasets
-        if: steps.cache-digen.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "${CACHE_ROOT}"
-          rm -rf "${CACHE_ROOT}/digen"
-          git clone --depth 1 https://github.com/EpistasisLab/digen.git "${CACHE_ROOT}/digen" 
-
   run:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -155,6 +141,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
+      - name: Init upstream/digen submodule
+        timeout-minutes: 5
+        run: |
+          git submodule update --init --depth 1 upstream/digen \
+            || git submodule update --init upstream/digen
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -164,18 +155,13 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
           fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CACHE_ROOT }}/digen
-          key: digen-${{ env.CACHE_VERSION }}
-          fail-on-cache-miss: true
       - name: Install target regressor
         env:
           HROCH2_TOKEN: ${{ secrets.HROCH2_TOKEN }}
         run: |
           chmod +x scripts/install_target_repo.sh
           ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run digen benchmark
+      - name: Run official DIGEN benchmark
         env:
           HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
           OMP_NUM_THREADS: "1"
@@ -184,14 +170,14 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_digen.py \
-            --digen-dir "${CACHE_ROOT}/digen" \
+            --upstream-dir "upstream/digen" \
             --time-limit "${{ inputs.time_limit }}" \
-            --n-splits 10 \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare.outputs.num_shards }}" \
             --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/digen_s${{ matrix.shard }}.csv"
+            --out "${RUNNER_TEMP}/out/digen_s${{ matrix.shard }}.csv" \
+            --results-dir "${RUNNER_TEMP}/out/digen_json"
       - uses: actions/upload-artifact@v4
         with:
           name: bench_digen_s${{ matrix.shard }}
@@ -205,6 +191,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
+      - name: Init upstream/digen submodule
+        timeout-minutes: 5
+        run: |
+          git submodule update --init --depth 1 upstream/digen \
+            || git submodule update --init upstream/digen
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -219,6 +210,12 @@ jobs:
           pattern: bench_digen*
           merge-multiple: true
           path: ${{ runner.temp }}/all_raw
+      - name: Collate official DIGEN 8-method comparison & generate official DIGEN plots
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/eval_digen_official.py \
+            --upstream-dir "upstream/digen" \
+            --results-dir "${RUNNER_TEMP}/all_raw" \
+            --out-dir "${RUNNER_TEMP}/report"
       - name: Generate digen Markdown report, plots, and Job Summary
         run: |
           "${CACHE_ROOT}/venv/bin/python" benchmarks/generate_report.py \

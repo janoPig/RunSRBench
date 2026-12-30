@@ -554,8 +554,16 @@ OPENML_CTR23_PUBLISHED_TABLE: list[list[str]] = [
     ["**Ridge / Regression Tree**", "Fast linear / single-tree baselines", "10-fold CV (Study 353)", "Original benchmark baseline", cite("openml_ctr23")],
 ]
 
+# Exact verified metrics from official `upstream/digen/digen/chartsdata.pkl`
+# (EpistasisLab/digen, pinned SHA ce69e7eb5b8b, 40 datasets x official 80/20 stratified split,
+# 200 Optuna HPO trials per classifier).
 DIGEN_PUBLISHED_TABLE: list[list[str]] = [
-    ["**XGBoost / LightGBM** (200-trial HPO)", "Highest median AUROC across diverse subsets", "10-fold CV + 200 HPO configs", cite("digen2022")],
-    ["**Random Forest / MLP** (200-trial HPO)", "Strong nonlinear classifiers (no single winner)", "10-fold CV + 200 HPO configs", cite("digen2022")],
-    ["**Logistic Regression** (200-trial HPO)", "Lower AUROC on nonlinear generative targets", "10-fold CV + 200 HPO configs", cite("digen2022")],
+    ["**XGBClassifier**", "0.9568", "0.9541", "0.9159", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**GradientBoostingClassifier**", "0.9323", "0.9273", "0.8934", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**LGBMClassifier**", "0.9234", "0.9192", "0.8688", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**RandomForestClassifier**", "0.8621", "0.8529", "0.8014", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**SVC**", "0.8500", "0.8523", "0.7821", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**KNeighborsClassifier**", "0.7230", "0.7278", "0.6623", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**DecisionTreeClassifier**", "0.6830", "0.6984", "0.6653", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**LogisticRegression**", "0.5388", "0.5642", "0.4974", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
 ]

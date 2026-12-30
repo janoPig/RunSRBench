@@ -147,12 +147,16 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
     ),
     "digen": SuiteAuditMeta(
         tier="A",
-        tier_label="Tier A — Verified Faithful (Official DIGEN 40 Datasets, 10-Fold CV)",
-        upstream_submodule=None,
+        tier_label="Tier A — Verified Faithful (Official EpistasisLab/digen Code, 8-Method Baselines & GT Check)",
+        upstream_submodule="upstream/digen",
         upstream_url="https://github.com/EpistasisLab/digen",
         notes=(
-            "Official 40 DIGEN datasets with Git LFS pointer guard, 10-fold Stratified CV (random_state=42), "
-            "in-run LogReg/RF/HistGB baselines, untruncated equations, contract-tested."
+            "Executes official upstream/digen digen.Benchmark.evaluate() directly on all 40 DIGEN datasets "
+            "using each dataset's official random_state stratified 80/20 split, compares head-to-head against "
+            "all 8 official 200-trial tuned ML classifiers from upstream/digen/digen/chartsdata.pkl, configures "
+            "hroch2 with the matching 12-operator DIGEN instruction set (add,sub,mul,div,min,max,lt,gt,lte,gte,"
+            "f_xor,f_nxor), and evaluates unblended ground-truth agreement/AUROC (10k unseen N(0,I_10) draws), "
+            "active feature recovery, and strict pure-SymPy symbolic boundary equivalence."
         ),
     ),
     "pmlb_clf": SuiteAuditMeta(
@@ -268,7 +272,7 @@ EXPECTED_SUITE_SPEC: dict[str, dict[str, int]] = {
     "gecco": {"datasets": 180, "target_rows": 270},
     "apo": {"datasets": 20, "target_rows": 20},
     "openml_ctr23": {"datasets": 35, "target_rows": 350},
-    "digen": {"datasets": 40, "target_rows": 400},
+    "digen": {"datasets": 40, "target_rows": 40},
     "pmlb_clf": {"datasets": 20, "target_rows": 20},
     "papers": {"datasets": 9, "target_rows": 9},
     "survival": {"datasets": 8, "target_rows": 40},
