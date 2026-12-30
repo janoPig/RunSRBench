@@ -251,3 +251,35 @@ def test_eval_digen_official_collation_and_plots(tmp_path: Path):
     ):
         fig_p = out_dir / "figs" / fig_name
         assert fig_p.exists() and fig_p.stat().st_size > 1000, f"Missing official DIGEN plot: {fig_name}"
+
+
+def test_bench_digen_cloudpickle_fresh_worker_safe():
+    """Verify eval_digen_dataset unpickles cleanly in a fresh loky worker after load_official_digen_module()."""
+    import os
+    import subprocess
+    import types
+    from joblib.externals.loky.cloudpickle_wrapper import dumps
+
+    src = (ROOT / "benchmarks" / "bench_digen.py").read_text(encoding="utf-8")
+    src = src.split('if __name__ == "__main__":')[0]
+    fake_main = types.ModuleType("__main__")
+    fake_main.__file__ = str(ROOT / "benchmarks" / "bench_digen.py")
+    prev_main = sys.modules["__main__"]
+    sys.modules["__main__"] = fake_main
+    try:
+        exec(compile(src, fake_main.__file__, "exec"), fake_main.__dict__)
+        # Simulate main() loading official upstream/digen BEFORE Parallel(n_jobs>1)
+        fake_main.load_official_digen_module(DEFAULT_UPSTREAM_DIR)
+        payload = dumps(fake_main.eval_digen_dataset)
+    finally:
+        sys.modules["__main__"] = prev_main
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    worker_code = (
+        "import sys; from joblib.externals.loky.cloudpickle_wrapper import loads; "
+        "fn = loads(sys.stdin.buffer.read()); assert callable(fn); print('OK')"
+    )
+    res = subprocess.run([sys.executable, "-c", worker_code], input=payload, capture_output=True, env=env, timeout=30)
+    assert res.returncode == 0, f"Fresh worker cloudpickle load failed:\n{res.stderr.decode('utf-8', 'replace')}"
+    assert b"OK" in res.stdout

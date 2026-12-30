@@ -35,6 +35,7 @@ import ast
 import importlib.resources as _stdlib_importlib_resources
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -42,6 +43,8 @@ import time
 from types import ModuleType
 from typing import Any
 import warnings
+
+os.environ.setdefault("MPLBACKEND", "Agg")
 
 import numpy as np
 import pandas as pd
@@ -73,8 +76,6 @@ DIGEN_OPERATIONS = "add,sub,mul,div,min,max,lt,gt,lte,gte,f_xor,f_nxor"
 DIGEN_FEATURE_NAMES = [f"X{i}" for i in range(10)]
 DIGEN_GT_MC_SAMPLES = 10_000
 MAX_SYMBOLIC_OPS = 60
-
-_DIGEN_MOD_CACHE: dict[str, ModuleType] = {}
 
 _DISALLOWED_NON_DIGEN_FUNCS = (
     sp.sin,
@@ -145,8 +146,11 @@ def load_official_digen_module(upstream_dir: Path = DEFAULT_UPSTREAM_DIR) -> Mod
     """
     pkg_dir = (Path(upstream_dir) / "digen").resolve()
     key = str(pkg_dir)
-    if key in _DIGEN_MOD_CACHE:
-        return _DIGEN_MOD_CACHE[key]
+    # Cache strictly in sys.modules (never a module-level dict global) so joblib/loky cloudpickle
+    # never serializes a dynamic `ModuleType("digen")` reference into fresh worker subprocesses.
+    existing = sys.modules.get("digen")
+    if existing is not None and getattr(existing, "_upstream_pkg_dir", None) == key:
+        return existing
 
     init_py = pkg_dir / "__init__.py"
     dataset_py = pkg_dir / "dataset.py"
@@ -171,7 +175,10 @@ def load_official_digen_module(upstream_dir: Path = DEFAULT_UPSTREAM_DIR) -> Mod
     import pickle
 
     def initialize() -> Any:
-        return pickle.loads((pkg_dir / "chartsdata.pkl").read_bytes())
+        try:
+            return pickle.loads((pkg_dir / "chartsdata.pkl").read_bytes())
+        except Exception:
+            return pd.read_csv(pkg_dir / "chartsdata.tsv", sep="\t", compression="gzip")
 
     def load_datasets() -> str:
         return (pkg_dir / "stats.csv").read_text(encoding="utf-8")
@@ -225,8 +232,8 @@ def load_official_digen_module(upstream_dir: Path = DEFAULT_UPSTREAM_DIR) -> Mod
     pkg_mod.benchmark = bm_mod  # type: ignore[attr-defined]
     pkg_mod.Benchmark = bm_mod.Benchmark  # type: ignore[attr-defined]
     pkg_mod.__version__ = getattr(bm_mod, "__version__", "0.0.3")  # type: ignore[attr-defined]
+    pkg_mod._upstream_pkg_dir = key  # type: ignore[attr-defined]
 
-    _DIGEN_MOD_CACHE[key] = pkg_mod
     return pkg_mod
 
 
