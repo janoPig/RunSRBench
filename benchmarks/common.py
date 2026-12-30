@@ -303,17 +303,22 @@ def load_target_meta() -> dict[str, str]:
 
     env_sha = os.environ.get("HROCH2_TARGET_COMMIT", "").strip()
     env_ref = os.environ.get("HROCH2_TARGET_REF", "").strip()
-    meta_path = Path(sys.executable).resolve().parent.parent / "target_meta.json"
-    if meta_path.exists():
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return {
-                    "target_commit": str(data.get("target_commit", env_sha) or env_sha),
-                    "target_ref": str(data.get("target_ref", env_ref) or env_ref),
-                }
-        except Exception:
-            pass
+    # Use sys.prefix (NOT sys.executable.resolve()) so Linux venv symlinks resolve inside the venv root.
+    candidates = [
+        Path(sys.prefix) / "target_meta.json",
+        Path(sys.executable).parent.parent / "target_meta.json",
+    ]
+    for meta_path in candidates:
+        if meta_path.exists():
+            try:
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {
+                        "target_commit": str(data.get("target_commit", env_sha) or env_sha),
+                        "target_ref": str(data.get("target_ref", env_ref) or env_ref),
+                    }
+            except Exception:
+                pass
     if env_sha or env_ref:
         return {"target_commit": env_sha, "target_ref": env_ref}
     return {}
