@@ -439,6 +439,53 @@ def _digen_gt_ast_to_sympy(node: ast.AST, syms: dict[str, sp.Symbol]) -> tuple[s
                 if a_cont or b_cont:
                     return (sp.Integer(0) if fname == "eq" else sp.Integer(1)), True
                 return (_SYM_EQ(a, b) if fname == "eq" else _SYM_NE(a, b)), True
+            if fname in ("lt", "gt", "le", "ge", "lte", "gte"):
+                # Universal range identities for {0, 1}-valued relational outputs vs real constants
+                # (100% exact on all of R^10, e.g. lt(90.15, ge(X3, X2)) == 0 identically).
+                if b_bool and a.is_number:
+                    cv = float(a.evalf())
+                    if fname == "lt":
+                        if cv >= 1.0:
+                            return sp.Integer(0), True
+                        if cv < 0.0:
+                            return sp.Integer(1), True
+                    elif fname in ("le", "lte"):
+                        if cv > 1.0:
+                            return sp.Integer(0), True
+                        if cv <= 0.0:
+                            return sp.Integer(1), True
+                    elif fname == "gt":
+                        if cv > 1.0:
+                            return sp.Integer(1), True
+                        if cv <= 0.0:
+                            return sp.Integer(0), True
+                    elif fname in ("ge", "gte"):
+                        if cv >= 1.0:
+                            return sp.Integer(1), True
+                        if cv < 0.0:
+                            return sp.Integer(0), True
+                if a_bool and b.is_number:
+                    cv = float(b.evalf())
+                    if fname == "lt":
+                        if cv > 1.0:
+                            return sp.Integer(1), True
+                        if cv <= 0.0:
+                            return sp.Integer(0), True
+                    elif fname in ("le", "lte"):
+                        if cv >= 1.0:
+                            return sp.Integer(1), True
+                        if cv < 0.0:
+                            return sp.Integer(0), True
+                    elif fname == "gt":
+                        if cv >= 1.0:
+                            return sp.Integer(0), True
+                        if cv < 0.0:
+                            return sp.Integer(1), True
+                    elif fname in ("ge", "gte"):
+                        if cv > 1.0:
+                            return sp.Integer(0), True
+                        if cv <= 0.0:
+                            return sp.Integer(1), True
             if fname == "lt":
                 return _SYM_LT(a, b), True
             if fname == "gt":
@@ -463,25 +510,41 @@ def _extract_signed_boundary_expr(expr: sp.Expr) -> sp.Expr | None:
     e = expr if expr.has(*_REL_FUNCS, sp.Min, sp.Max) else sp.expand(expr)
     rels = sorted(e.atoms(*_REL_FUNCS), key=str)
 
-    # 1. Single top-level relational atom (not nested inside another relational atom)
+    # 1. Single top-level relational atom: handles `c1*B + c0` AND factored `A(X)*(c1*B + c0)`
+    #    as well as idempotent powers `B^k == B` for positive integer k.
     if len(rels) == 1:
         rel = rels[0]
         d = _rel_atom_to_signed_diff(rel)
         if d is not None:
             t_sym = sp.Dummy("rel_b", real=True)
-            lin = sp.expand(e.xreplace({rel: t_sym}))
+            sub_e = sp.expand(e.xreplace({rel: t_sym}))
+            # Reduce idempotent powers t_sym^k -> t_sym for k >= 2 (since rel in {0, 1})
             try:
-                poly = sp.Poly(lin, t_sym)
+                poly = sp.Poly(sub_e, t_sym)
             except Exception:
                 poly = None
-            if poly is not None and poly.degree() == 1:
-                c1, c0 = poly.nth(1), poly.nth(0)
+            if poly is not None and poly.degree() >= 1:
+                c0 = poly.nth(0)
+                c1 = sum(poly.nth(k) for k in range(1, poly.degree() + 1))
                 if c1.is_number and c0.is_number:
                     c1f, c0f = float(c1.evalf()), float(c0.evalf())
                     if c1f > 0.0 and (-c1f < c0f < 0.0 or abs(c0f) < 1e-12):
                         return d
                     if c1f < 0.0 and 0.0 < c0f < -c1f:
                         return -d
+                elif c0 != 0 and c1 != 0 and not c0.has(*_REL_FUNCS) and not c1.has(*_REL_FUNCS):
+                    # Factored sign form: A(X) * (k1 * rel + k0), where c1 / c0 == k1 / k0 is a constant
+                    # with k1 > 0, -k1 < k0 < 0 (=> sign == sign(A(X) * d)) or opposite sign.
+                    try:
+                        r_const = sp.cancel(sp.together(c1 / c0))
+                        if r_const.is_number:
+                            rf = complex(r_const.evalf())
+                            if abs(rf.imag) < 1e-12 and rf.real < -1.0:
+                                # c1/c0 < -1 => when rel=0: c0; when rel=1: c0*(1 + r) has opposite sign to c0!
+                                # Sign at rel=1 matches -c0, sign at rel=0 matches +c0 => boundary is (-c0) * d!
+                                return (-c0) * d
+                    except Exception:
+                        pass
 
     # 2. Two independent relational atoms combined via XOR or NXOR
     if len(rels) == 2:

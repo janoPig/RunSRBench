@@ -164,6 +164,9 @@ def test_digen_gt_oracle_all_40_and_anti_bloat_traps():
         ("digen8_4426", "sigmoid(5.0 * X0 * X2 * X5)"),
         ("digen10_8322", "sigmoid(8.0 * (X0 - X5) * (X2 - X9))"),
         ("digen36_466", "sigmoid(4.0 * f_xor(lt(X5, X3), gt(X6, X8)) - 2.0)"),
+        ("digen25_2433", "sigmoid((-7.368323297549721) + (12.547807974562636 * gt((X8 * (X5 * X6)), 0)))"),
+        ("digen22_2433", "sigmoid((-(11.598348399910735 * (gt(0, (X3 * X4)) * gt(0, (X3 * X4))))) + 4.16120095886906)"),
+        ("digen18_5578", "sigmoid((-(13.818782785898183 * (X1 * X2))) + (32.05582681675225 * ((X1 * X2) * lt(X6, X3))))"),
     ]
     for ds, pred in pos_cases:
         ds_obj = digen_mod.Dataset(ds)
