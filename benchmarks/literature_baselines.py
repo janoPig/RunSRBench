@@ -535,12 +535,16 @@ ODEBENCH_PUBLISHED_TABLE: list[list[str]] = [
     ["**ProGED**", "~35-45% (approx., Fig. 3)", "~15-20% (approx., Fig. 3)", "Probabilistic grammar search", cite("odebench2024")],
 ]
 
+# Exact verified metrics from official `cavalab/srbench@srbench_2025` Git LFS results
+# (`results/{black-box,first-principles}-tuning/results.feather`, pinned SHA dc3f6daa93bf).
+# Full 25-method live tables are generated dynamically by `scripts/eval_srbench2025_notebooks.py`.
 SRBENCH2025_PUBLISHED_TABLE: list[list[str]] = [
-    ["**Operon**", "Top-tier Black-Box AUC", "Medium-large AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("operon2020")],
-    ["**RILS-ROLS**", "Top-tier Pareto (compact)", "Very compact AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("rilsrols2023")],
-    ["**EGGP** (e-graph GP)", "Top-tier Black-Box & FP", "Compact AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("eggp2025")],
-    ["**PySR**", "Strong First-Principles", "Compact-medium AST", "Docker wall-clock budget (30 runs)", cite("srbench2025") + ", " + cite("pysr2023")],
-    ["**FFX**", "Fast AUC profile, higher bloat", "Large linear basis", "Seconds per run", cite("srbench2025")],
+    ["**Rils-Rols**", "BB AUC 0.6299 (#1) / FP AUC 0.7233 (PF0: 5/12)", "BB 20.5 / FP 11.0", "118s BB / 36s FP (30 runs)", cite("srbench2025") + ", " + cite("rilsrols2023")],
+    ["**EQL**", "BB AUC 0.6239 (#2, Friedman #1) / FP AUC 0.6317", "BB 139.0 / FP 68.5", "46s BB (30 runs)", cite("srbench2025")],
+    ["**Brush**", "BB AUC 0.6228 (#3, Friedman #3)", "BB 39.0", "1,286s BB (30 runs)", cite("srbench2025")],
+    ["**QLattice**", "BB AUC 0.6213 (#4) / FP AUC 0.7875 (#1, PF0: 8/12)", "BB 35.0 / FP 22.0", "1,574s BB / 1,238s FP (30 runs)", cite("srbench2025")],
+    ["**Operon**", "BB AUC 0.5755 (Friedman #4) / FP AUC 0.7463 (PF0: 5/12)", "BB 34.0 / FP 11.0", "1,716s BB / 500s FP (30 runs)", cite("srbench2025") + ", " + cite("operon2020")],
+    ["**PYSR**", "BB AUC 0.5186 / FP AUC 0.7296 (PF0: 2/12)", "BB 10.0 / FP 25.0", "3,211s BB / 3,186s FP (30 runs)", cite("srbench2025") + ", " + cite("pysr2023")],
 ]
 
 OPENML_CTR23_PUBLISHED_TABLE: list[list[str]] = [
@@ -550,8 +554,16 @@ OPENML_CTR23_PUBLISHED_TABLE: list[list[str]] = [
     ["**Ridge / Regression Tree**", "Fast linear / single-tree baselines", "10-fold CV (Study 353)", "Original benchmark baseline", cite("openml_ctr23")],
 ]
 
+# Exact verified metrics from official `upstream/digen/digen/chartsdata.pkl`
+# (EpistasisLab/digen, pinned SHA ce69e7eb5b8b, 40 datasets x official 80/20 stratified split,
+# 200 Optuna HPO trials per classifier).
 DIGEN_PUBLISHED_TABLE: list[list[str]] = [
-    ["**XGBoost / LightGBM** (200-trial HPO)", "Highest median AUROC across diverse subsets", "10-fold CV + 200 HPO configs", cite("digen2022")],
-    ["**Random Forest / MLP** (200-trial HPO)", "Strong nonlinear classifiers (no single winner)", "10-fold CV + 200 HPO configs", cite("digen2022")],
-    ["**Logistic Regression** (200-trial HPO)", "Lower AUROC on nonlinear generative targets", "10-fold CV + 200 HPO configs", cite("digen2022")],
+    ["**XGBClassifier**", "0.9568", "0.9541", "0.9159", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**GradientBoostingClassifier**", "0.9323", "0.9273", "0.8934", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**LGBMClassifier**", "0.9234", "0.9192", "0.8688", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**RandomForestClassifier**", "0.8621", "0.8529", "0.8014", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**SVC**", "0.8500", "0.8523", "0.7821", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**KNeighborsClassifier**", "0.7230", "0.7278", "0.6623", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**DecisionTreeClassifier**", "0.6830", "0.6984", "0.6653", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
+    ["**LogisticRegression**", "0.5388", "0.5642", "0.4974", "200 Optuna trials (official `chartsdata.pkl`)", cite("digen2022")],
 ]

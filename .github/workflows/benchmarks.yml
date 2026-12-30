@@ -99,7 +99,7 @@ on:
         type: boolean
         default: true
       run_digen:
-        description: "DIGEN (40 nonlinear binary classification datasets x 10-fold CV)"
+        description: "DIGEN (Official EpistasisLab/digen — 40 datasets, 8 tuned baselines & GT check)"
         required: false
         type: boolean
         default: true
@@ -393,6 +393,35 @@ jobs:
         with:
           path: ${{ env.CACHE_ROOT }}/gecco2022
           key: gecco2022-zenodo-6842176-${{ env.CACHE_VERSION }}
+      - name: Init upstream/srbench2025 submodule (if srbench2025 ran)
+        if: inputs.run_srbench2025
+        timeout-minutes: 5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          git submodule update --init --depth 1 upstream/srbench2025 \
+            || git submodule update --init upstream/srbench2025
+      - uses: actions/cache/restore@v4
+        if: inputs.run_srbench2025
+        with:
+          path: /home/runner/work/srbench_cache/pmlb
+          key: pmlb-v1
+      - uses: actions/cache/restore@v4
+        if: inputs.run_srbench2025
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_fp
+          key: srbench2025-fp-${{ env.CACHE_VERSION }}
+      - uses: actions/cache/restore@v4
+        if: inputs.run_srbench2025
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_feathers
+          key: srbench2025-feathers-dc3f6da-${{ env.CACHE_VERSION }}
+      - name: Init upstream/digen submodule (if digen ran)
+        if: inputs.run_digen
+        timeout-minutes: 5
+        run: |
+          git submodule update --init --depth 1 upstream/digen \
+            || git submodule update --init upstream/digen
       - uses: actions/download-artifact@v4
         with:
           pattern: bench_*
@@ -406,6 +435,27 @@ jobs:
               --cache-dir "${CACHE_ROOT}/gecco2022" \
               --results-dir "${RUNNER_TEMP}/all_raw" \
               --stages "0,1" \
+              --out-dir "${RUNNER_TEMP}/report"
+          fi
+      - name: Evaluate official SRBench 2.0 (2025) notebooks (if srbench2025 ran)
+        if: inputs.run_srbench2025
+        run: |
+          if [ -d "${RUNNER_TEMP}/all_raw/srbench2025_json" ]; then
+            "${CACHE_ROOT}/venv/bin/python" scripts/eval_srbench2025_notebooks.py \
+              --upstream-dir "upstream/srbench2025" \
+              --feather-cache-dir "${CACHE_ROOT}/srbench2025_feathers" \
+              --results-dir "${RUNNER_TEMP}/all_raw" \
+              --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
+              --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
+              --out-dir "${RUNNER_TEMP}/report"
+          fi
+      - name: Evaluate official DIGEN 8-method comparison & plots (if digen ran)
+        if: inputs.run_digen
+        run: |
+          if [ -d "${RUNNER_TEMP}/all_raw/digen_json" ]; then
+            "${CACHE_ROOT}/venv/bin/python" scripts/eval_digen_official.py \
+              --upstream-dir "upstream/digen" \
+              --results-dir "${RUNNER_TEMP}/all_raw" \
               --out-dir "${RUNNER_TEMP}/report"
           fi
       - name: Generate unified BENCHMARK_REPORT.md, plots, notebook, and Job Summary

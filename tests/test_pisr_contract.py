@@ -111,3 +111,23 @@ def test_pisr_anti_bloat_and_dummy_reject():
         ["y - 2*x"],
         nmse_score=1.0,
     )
+    # Small non-zero perturbation terms must NEVER be rounded away to 0!
+    assert not _check_pisr_structural(
+        "x + 1e-5*sin(x)",
+        "y",
+        ["x"],
+        {},
+        {"x", "y"},
+        ["y - x"],
+        nmse_score=1e-11,
+    )
+    # Exact fractional power (0.2 == 1/5) must pass, and pure symbolic check must be decoupled from nmse_score.
+    assert _check_pisr_structural(
+        "pow(x, 0.2)",
+        "y",
+        ["x"],
+        {},
+        {"x", "y"},
+        ["y - x**(1/5)"],
+        nmse_score=0.5,
+    )

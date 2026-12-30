@@ -42,13 +42,14 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
     ),
     "pisr": SuiteAuditMeta(
         tier="A",
-        tier_label="Tier A — Verified Faithful (Pinned Official Data & Strict Scorer)",
+        tier_label="Tier A — Official Blind PISR-1330 Splits & 1:1 Numerical (Strict SymPy Proxy)",
         upstream_submodule="upstream/pisr",
         upstream_url="https://github.com/ChenxiHeCam/Physics_Informed_Symbolic_Regression",
         notes=(
             "Uses pinned official PISR-1330 blind fit/rank/score/reference archives from upstream/pisr. "
-            "Separates Numerical (R^2>0.99), Exact Numeric (NMSE<1e-10), and pure SymPy Symbolic Exact "
-            "(zero numeric fallback). Documented fixes: 0-predictor guard, exact rank tie-break, sharding."
+            "Numerical Recovery (R^2>0.99) is 1:1 comparable to the paper; SymPy Exact (structural_recovery) is "
+            "an independent pure-SymPy strict identity proxy (decoupled from nmse thresholds, stricter than the "
+            "paper's manual/approximation assessments). Documented fixes: 0-predictor guard, exact rank tie-break, sharding."
         ),
     ),
     "llmsrbench": SuiteAuditMeta(
@@ -65,13 +66,15 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
     ),
     "srbench2025": SuiteAuditMeta(
         tier="A",
-        tier_label="Tier A — Verified Faithful (Official 24 Datasets & 30 Seeds)",
-        upstream_submodule="upstream/srbench",
-        upstream_url="https://github.com/cavalab/srbench",
+        tier_label="Tier A — Verified Faithful (Official cavalab/srbench@srbench_2025 Evaluator, Feathers & Notebooks)",
+        upstream_submodule="upstream/srbench2025",
+        upstream_url="https://github.com/cavalab/srbench/tree/srbench_2025",
         notes=(
-            "Exact 12 Black-Box + 12 First-Principles PMLB roster and exact 30 SRBench seeds "
-            "(cavalab/srbench@srbench_2025), 75/25 split (max 10k train), in-run Ridge/RF/HistGB baselines, "
-            "untruncated equations, contract-tested."
+            "Executes official upstream/srbench2025/experiment/evaluate_model.py directly on the exact 12 Black-Box "
+            "+ 12 First-Principles PMLB datasets and official SEEDS[:30] (75/25 split, max_train=40000, scale_x=True, "
+            "scale_y=True, official SymPy model_size & simplicity), collates JSONs with the official 25-method Git LFS "
+            "results.feather files, and executes official perfprof_plots.ipynb, firstprinciples_results.ipynb, "
+            "blackbox_results.ipynb, and statistical_comparisons.ipynb."
         ),
     ),
     "odebench": SuiteAuditMeta(
@@ -131,23 +134,29 @@ BENCHMARK_AUDIT: dict[str, SuiteAuditMeta] = {
         ),
     ),
     "openml_ctr23": SuiteAuditMeta(
-        tier="A",
-        tier_label="Tier A — Verified Faithful (OpenML Study 353, 10-Fold CV)",
+        tier="B",
+        tier_label="Tier B — Study 353 Datasets with Uniform 10-Fold CV (Matched In-Run Baselines)",
         upstream_submodule=None,
         upstream_url="https://www.openml.org/s/353",
         notes=(
-            "Official OpenML Study 353 (35 datasets), leakage-free in-fold preprocessing (median imputation + "
-            "ordinal encoding), 10-fold CV (random_state=42), in-run Ridge/RF/HistGB baselines, contract-tested."
+            "All 35 official OpenML Study 353 datasets with leakage-free in-fold preprocessing (median imputation + "
+            "ordinal encoding) and matched in-run Ridge/RF/HistGB baselines. Marked Tier B because this runner uses "
+            "uniform 10-fold CV (random_state=42) rather than OpenML Study 353's heterogeneous task-specific "
+            "resampling procedures (10x10-fold CV / 10-fold CV / holdout)."
         ),
     ),
     "digen": SuiteAuditMeta(
         tier="A",
-        tier_label="Tier A — Verified Faithful (Official DIGEN 40 Datasets, 10-Fold CV)",
-        upstream_submodule=None,
+        tier_label="Tier A — Verified Faithful (Official EpistasisLab/digen Code, 8-Method Baselines & GT Check)",
+        upstream_submodule="upstream/digen",
         upstream_url="https://github.com/EpistasisLab/digen",
         notes=(
-            "Official 40 DIGEN datasets with Git LFS pointer guard, 10-fold Stratified CV (random_state=42), "
-            "in-run LogReg/RF/HistGB baselines, untruncated equations, contract-tested."
+            "Executes official upstream/digen digen.Benchmark.evaluate() directly on all 40 DIGEN datasets "
+            "using each dataset's official random_state stratified 80/20 split, compares head-to-head against "
+            "all 8 official 200-trial tuned ML classifiers from upstream/digen/digen/chartsdata.pkl, configures "
+            "hroch2 with the matching 12-operator DIGEN instruction set (add,sub,mul,div,min,max,lt,gt,lte,gte,"
+            "f_xor,f_nxor), and evaluates unblended ground-truth agreement/AUROC (10k unseen N(0,I_10) draws), "
+            "active feature recovery, and strict pure-SymPy symbolic boundary equivalence."
         ),
     ),
     "pmlb_clf": SuiteAuditMeta(
@@ -251,6 +260,109 @@ def _submodule_shas(repo_root: Path) -> dict[str, str]:
     return out
 
 
+# Minimum expected full-run scope per suite (used for dynamic completeness verification
+# so partial / smoke / missing-shard runs never receive an unqualified "Tier A Complete" badge).
+EXPECTED_SUITE_SPEC: dict[str, dict[str, int]] = {
+    "srbench2025": {"datasets": 24, "target_rows": 720},
+    "pisr": {"datasets": 1330, "target_rows": 3990},
+    "odebench": {"datasets": 63, "target_rows": 252},
+    "srsd": {"datasets": 120, "target_rows": 120},
+    "llmsrbench": {"datasets": 239, "target_rows": 239},
+    "classic_sr": {"datasets": 57, "target_rows": 570},
+    "gecco": {"datasets": 180, "target_rows": 270},
+    "apo": {"datasets": 20, "target_rows": 20},
+    "openml_ctr23": {"datasets": 35, "target_rows": 350},
+    "digen": {"datasets": 40, "target_rows": 40},
+    "pmlb_clf": {"datasets": 20, "target_rows": 20},
+    "papers": {"datasets": 9, "target_rows": 9},
+    "survival": {"datasets": 8, "target_rows": 40},
+    "boolean": {"datasets": 7, "target_rows": 7},
+    "approx": {"datasets": 10, "target_rows": 20},
+    "dependence": {"datasets": 8, "target_rows": 8},
+}
+
+
+def _evaluate_suite_runtime_audit(name: str, df: pd.DataFrame, inrun_baselines: frozenset[str]) -> dict[str, Any]:
+    """Compute dynamic completeness, baseline seed/fold parity, target SHA, and stability checks."""
+    id_col = next((c for c in ("law_id", "dataset", "problem", "function", "case") if c in df.columns), None)
+    r2_col = next((c for c in ("r2_test", "r2", "id_r2", "traj_r2") if c in df.columns), None)
+
+    alg_counts: dict[str, int] = {}
+    target_rows = int(len(df))
+    target_ds = int(df[id_col].nunique()) if id_col else int(len(df))
+    parity_ok = True
+    parity_note = ""
+
+    if "algorithm" in df.columns and len(df):
+        vc = df["algorithm"].dropna().astype(str).value_counts()
+        alg_counts = {str(k): int(v) for k, v in vc.items()}
+        target_mask = ~df["algorithm"].astype(str).str.strip().str.lower().isin(inrun_baselines)
+        if target_mask.any():
+            target_df = df[target_mask]
+            target_rows = int(len(target_df))
+            if id_col:
+                target_ds = int(target_df[id_col].nunique())
+        # Parity check across algorithms evaluated within the same run (skip dependence/papers mixed tasks)
+        if len(alg_counts) >= 2 and name not in ("dependence", "papers"):
+            counts_set = set(alg_counts.values())
+            if len(counts_set) > 1:
+                parity_ok = False
+                min_a = min(alg_counts.items(), key=lambda kv: kv[1])
+                max_a = max(alg_counts.items(), key=lambda kv: kv[1])
+                parity_note = f"{min_a[0]}={min_a[1]} vs {max_a[0]}={max_a[1]} rows"
+
+    spec = EXPECTED_SUITE_SPEC.get(name, {})
+    exp_ds = int(spec.get("datasets", 0))
+    exp_rows = int(spec.get("target_rows", 0))
+    is_complete = True
+    completeness_note = "complete"
+    if exp_ds > 0 and target_ds < exp_ds:
+        is_complete = False
+        completeness_note = f"partial ({target_ds}/{exp_ds} datasets, {target_rows}/{exp_rows or target_rows} target rows)"
+    elif exp_rows > 0 and target_rows < exp_rows:
+        is_complete = False
+        completeness_note = f"partial ({target_rows}/{exp_rows} target rows)"
+
+    # Stability & non-finite prediction visibility
+    catastrophic_count = 0
+    min_r2: float | None = None
+    if r2_col is not None and len(df):
+        r2_vals = pd.to_numeric(df[r2_col], errors="coerce")
+        if "algorithm" in df.columns:
+            t_mask = ~df["algorithm"].astype(str).str.strip().str.lower().isin(inrun_baselines)
+            if t_mask.any():
+                r2_vals = r2_vals[t_mask]
+        finite_r2 = r2_vals[np.isfinite(r2_vals)]
+        if len(finite_r2):
+            min_r2 = float(finite_r2.min())
+            catastrophic_count = int((finite_r2 < -1.0).sum())
+
+    nonfinite_rows = 0
+    if "nonfinite_preds" in df.columns and len(df):
+        nf = pd.to_numeric(df["nonfinite_preds"], errors="coerce").fillna(0)
+        nonfinite_rows = int((nf > 0).sum())
+
+    commits: list[str] = []
+    if "target_commit" in df.columns:
+        commits = sorted({str(v).strip() for v in df["target_commit"].dropna() if str(v).strip()})
+
+    return {
+        "target_datasets": target_ds,
+        "target_rows": target_rows,
+        "expected_datasets": exp_ds or None,
+        "expected_target_rows": exp_rows or None,
+        "complete": is_complete,
+        "completeness_note": completeness_note,
+        "parity_ok": parity_ok,
+        "parity_note": parity_note,
+        "algorithm_row_counts": alg_counts,
+        "catastrophic_r2_lt_neg1": catastrophic_count,
+        "min_r2": min_r2,
+        "nonfinite_pred_rows": nonfinite_rows,
+        "target_commits": commits,
+    }
+
+
 def collect_provenance(
     suites: dict[str, pd.DataFrame],
     label: str = "",
@@ -295,6 +407,7 @@ def collect_provenance(
     except Exception:
         pass
 
+    all_target_commits: set[str] = set()
     suite_stats: dict[str, Any] = {}
     for name, df in sorted(suites.items()):
         meta = get_suite_audit(name)
@@ -302,9 +415,24 @@ def collect_provenance(
         mean_time = float(df["fit_time_s"].mean()) if "fit_time_s" in df.columns and len(df) else None
         med_time = float(df["fit_time_s"].median()) if "fit_time_s" in df.columns and len(df) else None
         max_time = float(df["fit_time_s"].max()) if "fit_time_s" in df.columns and len(df) else None
+        rt = _evaluate_suite_runtime_audit(name, df, _inrun_baselines)
+        all_target_commits.update(rt["target_commits"])
+
+        status_flags: list[str] = []
+        if not rt["complete"]:
+            status_flags.append(rt["completeness_note"].upper())
+        if not rt["parity_ok"]:
+            status_flags.append(f"PARITY MISMATCH ({rt['parity_note']})")
+        if err_count > 0:
+            status_flags.append(f"{err_count} ERRORS")
+        if len(rt["target_commits"]) > 1:
+            status_flags.append("MIXED TARGET SHAs")
+        run_status = "COMPLETE" if not status_flags else "; ".join(status_flags)
+
         suite_stats[name] = {
             "tier": meta.tier,
             "tier_label": meta.tier_label,
+            "run_status": run_status,
             "upstream_submodule": meta.upstream_submodule,
             "upstream_url": meta.upstream_url,
             "rows": int(len(df)),
@@ -312,14 +440,18 @@ def collect_provenance(
             "mean_fit_time_s": mean_time,
             "median_fit_time_s": med_time,
             "max_fit_time_s": max_time,
+            **rt,
         }
 
+    sorted_commits = sorted(all_target_commits)
     return {
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "label": label,
         "runsrb_commit": _git_output(["rev-parse", "HEAD"], repo_root),
         "runsrb_branch": _git_output(["rev-parse", "--abbrev-ref", "HEAD"], repo_root),
         "runsrb_dirty": bool(_git_output(["status", "--porcelain"], repo_root)),
+        "target_commits": sorted_commits,
+        "mixed_target_commits": len(sorted_commits) > 1,
         "upstream_submodules": _submodule_shas(repo_root),
         "environment": {
             "python": sys.version.split()[0],
@@ -339,13 +471,17 @@ def write_manifest(manifest: dict[str, Any], out_path: Path) -> None:
 
 
 def render_provenance_markdown(manifest: dict[str, Any]) -> str:
-    """Render compact provenance + Audit Tier banner for the top of BENCHMARK_REPORT.md."""
+    """Render compact provenance + dynamic Audit Tier / completeness banner for BENCHMARK_REPORT.md."""
     lines = [
         "## Audit & Provenance",
         "",
         f"- **RunSRBench**: `{manifest['runsrb_branch']}@{str(manifest['runsrb_commit'])[:12]}`"
         + (" *(dirty working tree)*" if manifest.get("runsrb_dirty") else ""),
     ]
+    t_commits = manifest.get("target_commits") or []
+    if t_commits:
+        c_str = ", ".join(f"`{c[:12]}`" for c in t_commits)
+        lines.append(f"- **Target Regressor Commit SHA(s)**: {c_str}")
     subs = manifest.get("upstream_submodules") or {}
     if subs:
         sub_str = ", ".join(f"`{k}@{v[:12]}`" for k, v in sorted(subs.items()))
@@ -356,20 +492,47 @@ def render_provenance_markdown(manifest: dict[str, Any]) -> str:
         f"SymPy `{env.get('sympy')}`, Target `{env.get('hroch2')}`"
     )
     lines.append("")
-    lines.append("| Suite | Audit Tier | Rows | Errors | Mean Fit (s) | Max Fit (s) | Upstream |")
-    lines.append("|---|---|---:|---:|---:|---:|---|")
+    lines.append("| Suite | Design Tier | Run Status | Rows | Errors | Catastrophic ($R^2<-1$) | Mean Fit (s) | Upstream |")
+    lines.append("|---|---|---|---:|---:|---:|---:|---|")
     has_tier_c = False
+    has_incomplete = False
+    has_parity_issue = False
     for name, st in sorted((manifest.get("suites") or {}).items()):
         if st["tier"] == "C":
             has_tier_c = True
+        if not st.get("complete", True):
+            has_incomplete = True
+        if not st.get("parity_ok", True):
+            has_parity_issue = True
         mean_val = st.get("mean_fit_time_s", st.get("median_fit_time_s"))
         mean_s = f"{mean_val:.2f}" if mean_val is not None else "-"
-        max_s = f"{st['max_fit_time_s']:.2f}" if st["max_fit_time_s"] is not None else "-"
         up = st["upstream_submodule"] or st["upstream_url"] or "-"
+        cat_cnt = int(st.get("catastrophic_r2_lt_neg1", 0))
+        min_r2 = st.get("min_r2")
+        cat_s = f"{cat_cnt} (min {min_r2:.2g})" if cat_cnt > 0 and min_r2 is not None else str(cat_cnt)
+        status_s = st.get("run_status", "COMPLETE")
         lines.append(
-            f"| `{name}` | **{st['tier_label']}** | {st['rows']} | {st['errors']} | {mean_s} | {max_s} | `{up}` |"
+            f"| `{name}` | **{st['tier_label']}** | `{status_s}` | {st['rows']} | {st['errors']} | {cat_s} | {mean_s} | `{up}` |"
         )
     lines.append("")
+    if manifest.get("mixed_target_commits"):
+        lines.append(
+            f"> **CRITICAL PROVENANCE WARNING**: Results in this report come from **multiple distinct target commit SHAs** "
+            f"({', '.join(f'`{c[:12]}`' for c in t_commits)}). Do NOT compare runs across different commits as an isolated time-budget sweep!"
+        )
+        lines.append("")
+    if has_parity_issue:
+        lines.append(
+            "> **PARITY WARNING**: One or more suites have unequal `(dataset, seed/fold)` counts across evaluated algorithms. "
+            "Do not draw head-to-head ranking conclusions until seed/fold parity is restored."
+        )
+        lines.append("")
+    if has_incomplete:
+        lines.append(
+            "> **COMPLETENESS NOTICE**: One or more suites ran on a partial/smoke subset (see `Run Status`). "
+            "Tier A/B publishability applies only to **COMPLETE** runs."
+        )
+        lines.append("")
     if has_tier_c:
         lines.append(
             "> **WARNING**: One or more suites in this report are **Tier C (Draft / Unaudited)**. "

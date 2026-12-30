@@ -118,76 +118,272 @@ def _save_fig(fig: plt.Figure, out_path: Path) -> None:
 
 
 def section_digen(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
-    ds = df.groupby(["algorithm", "dataset"], as_index=False).mean(numeric_only=True)
-    agg = (
-        ds.groupby("algorithm", as_index=False)
-        .agg(
-            datasets=("dataset", "nunique"),
-            auroc=("auroc", "mean"),
-            auprc=("auprc", "mean"),
-            bal_acc=("balanced_accuracy", "mean"),
-            logloss=("log_loss", "mean"),
-            ast=("ast_length", "median"),
-            time_s=("fit_time_s", "mean"),
-        )
-        .sort_values("auroc", ascending=False)
+    import json as _json
+
+    out_dir = fig_dir.parent
+    digen_off_dir = out_dir / "digen_official"
+    lb_csv = digen_off_dir / "digen_official_leaderboard.csv"
+    sum_json = digen_off_dir / "digen_official_summary.json"
+    per_ds_csv = digen_off_dir / "digen_official_per_dataset.csv"
+
+    t_df = df[_target_mask(df["algorithm"])].copy() if "algorithm" in df.columns else df.copy()
+    if t_df.empty:
+        t_df = df.copy()
+    alg_name = str(t_df["algorithm"].iloc[0]) if "algorithm" in t_df.columns and len(t_df) else "HROCH2"
+    n_ds = int(t_df["dataset"].nunique())
+    ops_used = (
+        str(t_df["operations"].dropna().iloc[0])
+        if "operations" in t_df.columns and t_df["operations"].notna().any()
+        else "add,sub,mul,div,min,max,lt,gt,lte,gte,f_xor,f_nxor"
     )
 
-    rows = [
-        [
-            _bold_if_hroch(str(r["algorithm"])),
-            str(int(r["datasets"])),
-            fmt_num(r["auroc"], 4),
-            fmt_num(r["auprc"], 4),
-            fmt_num(r["bal_acc"], 4),
-            fmt_num(r["logloss"], 4),
-            fmt_num(r["ast"], 1),
-            fmt_num(r["time_s"], 2),
+    # Load or construct exact 9-method comparison (target + 8 official tuned DIGEN classifiers from chartsdata.pkl)
+    lb_df: pd.DataFrame | None = None
+    merged_df: pd.DataFrame | None = None
+    h2h_map: dict[str, dict[str, int]] = {}
+    if lb_csv.exists():
+        lb_df = pd.read_csv(lb_csv)
+    if per_ds_csv.exists():
+        merged_df = pd.read_csv(per_ds_csv)
+    if sum_json.exists():
+        try:
+            s_obj = _json.loads(sum_json.read_text(encoding="utf-8"))
+            h2h_map = dict(s_obj.get("head_to_head_auroc") or {})
+        except Exception:
+            pass
+
+    if lb_df is None:
+        # Fallback: compute exact 9-method leaderboard directly from upstream/digen/digen/chartsdata.pkl if available
+        try:
+            from benchmarks.bench_digen import DEFAULT_UPSTREAM_DIR, load_official_digen_module
+
+            digen_mod = load_official_digen_module(DEFAULT_UPSTREAM_DIR)
+            bench = digen_mod.Benchmark()
+            eval_ds = sorted(t_df["dataset"].dropna().astype(str).unique().tolist())
+            ref = bench.data[bench.data["dataset"].isin(eval_ds)][
+                ["classifier", "dataset", "auroc", "auprc", "f1_score"]
+            ].copy()
+            ref["is_target"] = False
+            t_ds = t_df.groupby("dataset", as_index=False).mean(numeric_only=True)
+            t_rows = pd.DataFrame(
+                {
+                    "classifier": alg_name,
+                    "dataset": t_ds["dataset"],
+                    "auroc": t_ds["auroc"],
+                    "auprc": t_ds["auprc"],
+                    "f1_score": t_ds["f1_score"] if "f1_score" in t_ds.columns else t_ds.get("f1_macro", np.nan),
+                    "is_target": True,
+                }
+            )
+            merged_df = pd.concat([ref, t_rows], ignore_index=True)
+            for col, rcol in (("auroc", "rank_auroc"), ("auprc", "rank_auprc"), ("f1_score", "rank_f1")):
+                merged_df[rcol] = merged_df.groupby("dataset")[col].rank(ascending=False, method="min")
+            lb_df = (
+                merged_df.groupby(["classifier", "is_target"], as_index=False)
+                .agg(
+                    datasets=("dataset", "nunique"),
+                    mean_auroc=("auroc", "mean"),
+                    median_auroc=("auroc", "median"),
+                    mean_auprc=("auprc", "mean"),
+                    mean_f1=("f1_score", "mean"),
+                    mean_rank_auroc=("rank_auroc", "mean"),
+                    mean_rank_auprc=("rank_auprc", "mean"),
+                    mean_rank_f1=("rank_f1", "mean"),
+                    wins_rank1=("rank_auroc", lambda s: int((s <= 1.0).sum())),
+                )
+                .sort_values(["mean_auroc", "mean_rank_auroc"], ascending=[False, True])
+                .reset_index(drop=True)
+            )
+        except Exception:
+            lb_df = None
+
+    # Build leaderboard rows & AUROC boxplot
+    if lb_df is not None and not lb_df.empty:
+        lb_rows = []
+        for idx, r in lb_df.iterrows():
+            clf_lbl = f"**{r['classifier']}**" if bool(r.get("is_target", False)) else str(r["classifier"])
+            lb_rows.append(
+                [
+                    str(int(idx) + 1),
+                    clf_lbl,
+                    str(int(r["datasets"])),
+                    fmt_num(r["mean_auroc"], 4),
+                    fmt_num(r["median_auroc"], 4),
+                    fmt_num(r["mean_auprc"], 4),
+                    fmt_num(r["mean_f1"], 4),
+                    fmt_num(r["mean_rank_auroc"], 2),
+                    f"{int(r['wins_rank1'])}/{int(r['datasets'])}",
+                ]
+            )
+        if merged_df is not None and not merged_df.empty:
+            fig, ax = plt.subplots(figsize=(8.5, max(4.2, 0.48 * len(lb_df))))
+            order = lb_df["classifier"].tolist()
+            sns.boxplot(
+                data=merged_df,
+                y="classifier",
+                x="auroc",
+                order=order,
+                hue="classifier",
+                legend=False,
+                palette="flare_r",
+                ax=ax,
+            )
+            ax.set_title("DIGEN Official 80/20 Split — AUROC Distribution (Target vs 8 Tuned Baselines)")
+            ax.set_xlabel("Test AUROC")
+            ax.set_ylabel("")
+            _save_fig(fig, fig_dir / "digen_auroc.png")
+    else:
+        ds = df.groupby(["algorithm", "dataset"], as_index=False).mean(numeric_only=True)
+        agg = (
+            ds.groupby("algorithm", as_index=False)
+            .agg(
+                datasets=("dataset", "nunique"),
+                auroc=("auroc", "mean"),
+                med_auroc=("auroc", "median"),
+                auprc=("auprc", "mean"),
+                f1=("f1_score" if "f1_score" in ds.columns else "f1_macro", "mean"),
+            )
+            .sort_values("auroc", ascending=False)
+        )
+        lb_rows = [
+            [
+                str(i + 1),
+                _bold_if_hroch(str(r["algorithm"])),
+                str(int(r["datasets"])),
+                fmt_num(r["auroc"], 4),
+                fmt_num(r["med_auroc"], 4),
+                fmt_num(r["auprc"], 4),
+                fmt_num(r["f1"], 4),
+                "-",
+                "-",
+            ]
+            for i, (_, r) in enumerate(agg.iterrows())
         ]
-        for _, r in agg.iterrows()
-    ]
+        fig, ax = plt.subplots(figsize=(8, max(3.5, 0.55 * len(agg))))
+        sns.boxplot(data=ds, y="algorithm", x="auroc", order=agg["algorithm"].tolist(), hue="algorithm", legend=False, palette="flare_r", ax=ax)
+        ax.set_title("DIGEN Binary Classification — Per-Dataset AUROC")
+        ax.set_xlabel("Test AUROC")
+        ax.set_ylabel("")
+        _save_fig(fig, fig_dir / "digen_auroc.png")
 
-    fig, ax = plt.subplots(figsize=(8, max(3.5, 0.55 * len(agg))))
-    order = agg["algorithm"].tolist()
-    sns.boxplot(data=ds, y="algorithm", x="auroc", order=order, hue="algorithm", legend=False, palette="flare_r", ax=ax)
-    ax.set_title("DIGEN Binary Classification — Per-Dataset Mean AUROC")
-    ax.set_xlabel("Test AUROC")
-    ax.set_ylabel("")
-    _save_fig(fig, fig_dir / "digen_auroc.png")
+    # Target summary + unblended Ground-Truth Evaluation table
+    t_auroc = float(t_df["auroc"].mean()) if "auroc" in t_df.columns else float("nan")
+    t_auprc = float(t_df["auprc"].mean()) if "auprc" in t_df.columns else float("nan")
+    t_f1 = float(t_df["f1_score"].mean()) if "f1_score" in t_df.columns else float("nan")
+    t_ast = float(t_df["ast_length"].median()) if "ast_length" in t_df.columns else float("nan")
+    t_time = float(t_df["fit_time_s"].mean()) if "fit_time_s" in t_df.columns else float("nan")
 
-    t_mask = _target_mask(agg["algorithm"])
-    h_row = agg[t_mask].iloc[0] if t_mask.any() else agg.iloc[0]
-    b_rows = agg[~t_mask]
-    best_base = f"{b_rows.iloc[0]['algorithm']} ({fmt_num(b_rows.iloc[0]['auroc'], 4)})" if len(b_rows) else "-"
+    has_gt = "gt_agreement" in t_df.columns and t_df["gt_agreement"].notna().any()
+    gt_section: list[str] = []
+    gt_exec_part = ""
+    if has_gt:
+        gt_agree = float(t_df["gt_agreement"].mean())
+        gt_auc = float(t_df["gt_auroc"].mean()) if "gt_auroc" in t_df.columns else float("nan")
+        feat_exact_n = int(t_df["feature_exact"].fillna(0).sum()) if "feature_exact" in t_df.columns else 0
+        feat_exact_pct = 100.0 * feat_exact_n / max(len(t_df), 1)
+        feat_f1 = float(t_df["feature_f1"].mean()) if "feature_f1" in t_df.columns else float("nan")
+        sym_n = int(t_df["symbolic_exact"].fillna(0).sum()) if "symbolic_exact" in t_df.columns else 0
+        sym_pct = 100.0 * sym_n / max(len(t_df), 1)
+        gt_exec_part = f", GT-Agree={fmt_num(gt_agree, 4)}, SymExact={sym_n}/{len(t_df)}"
+        gt_section = [
+            "### Ground-Truth Formula Recovery (Unblended, Official `digen/stats.csv`)",
+            "",
+            "> Evaluated on **10,000 unseen $\\mathcal{N}(0, I_{10})$ draws** per dataset against the noiseless DIGEN generative formula (`gt_agreement`, `gt_auroc`), active variable recovery (`feature_exact`, `feature_f1`, stripping dead GP introns), and **strict pure-SymPy symbolic boundary equivalence** (`symbolic_exact`, `count_ops <= 60`, DIGEN-native operators only, zero numeric fallback).",
+            "",
+            md_table(
+                [
+                    "Algorithm",
+                    "Datasets",
+                    "GT Agreement (10k OOS)",
+                    "GT AUROC (10k OOS)",
+                    "Exact Active Features",
+                    "Mean Feature F1",
+                    "SymPy Exact",
+                    "Med AST",
+                    "Mean Time (s)",
+                ],
+                [
+                    [
+                        f"**{alg_name}**",
+                        str(n_ds),
+                        fmt_num(gt_agree, 4),
+                        fmt_num(gt_auc, 4),
+                        f"{feat_exact_n}/{len(t_df)} ({feat_exact_pct:.1f}%)",
+                        fmt_num(feat_f1, 4),
+                        f"{sym_n}/{len(t_df)} ({sym_pct:.1f}%)",
+                        fmt_num(t_ast, 1),
+                        fmt_num(t_time, 2),
+                    ]
+                ],
+                ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ),
+            "",
+        ]
+
+    h2h_section: list[str] = []
+    if h2h_map:
+        h2h_rows = [
+            [clf, str(st["wins"]), str(st["ties"]), str(st["losses"])]
+            for clf, st in h2h_map.items()
+        ]
+        h2h_section = [
+            f"### Head-to-Head AUROC Record (`{alg_name}` vs Official 8 Tuned Classifiers)",
+            "",
+            md_table(
+                ["Official DIGEN Baseline (200 Optuna Trials)", "Target Wins", "Ties", "Target Losses"],
+                h2h_rows,
+                ["---", "---:", "---:", "---:"],
+            ),
+            "",
+        ]
+
+    # Executive summary row
+    best_ref = "XGBClassifier (0.9568)"
+    if lb_df is not None and not lb_df.empty:
+        non_t = lb_df[~lb_df["is_target"].astype(bool)]
+        if not non_t.empty:
+            best_ref = f"{non_t.iloc[0]['classifier']} ({fmt_num(non_t.iloc[0]['mean_auroc'], 4)})"
     exec_row = [
-        "DIGEN (Binary Clf)",
-        str(int(h_row["datasets"])),
-        f"AUROC={fmt_num(h_row['auroc'], 4)}, BalAcc={fmt_num(h_row['bal_acc'], 4)}",
-        best_base,
-        fmt_num(h_row["ast"], 1),
+        "DIGEN (Official 40 + GT)",
+        str(n_ds),
+        f"AUROC={fmt_num(t_auroc, 4)}, F1={fmt_num(t_f1, 4)}{gt_exec_part}",
+        best_ref,
+        fmt_num(t_ast, 1),
     ]
+
+    official_plots: list[str] = []
+    for fname, cap in (
+        ("digen_auroc.png", "DIGEN Official AUROC Comparison"),
+        ("digen_official_heatmap.png", "DIGEN Official Clustermap Heatmap (digen.Benchmark.plot_heatmap)"),
+        ("digen_official_parallel_coordinates.png", "DIGEN Official Parallel Coordinates (digen.Benchmark.plot_parallel_coordinates)"),
+        ("digen_official_roc.png", "DIGEN Official ROC Curves (digen.Benchmark.plot_roc)"),
+        ("digen_official_prc.png", "DIGEN Official PRC Curves (digen.Benchmark.plot_prc)"),
+    ):
+        if (fig_dir / fname).exists():
+            official_plots.extend([f"![{cap}](figs/{fname})", ""])
 
     lines = [
         f"## DIGEN Binary Classification Benchmark ({cite('digen2022')})",
         "",
-        f"> **Protocol**: 40 synthetic nonlinear binary classification datasets generated via HIBACHI to maximally differentiate classifiers ({cite('digen2022')}). Official **10-fold Stratified CV (`random_state=42`)** evaluated on AUROC, AUPRC, Balanced Accuracy, and Log-Loss; in-run baselines (`LogReg`, `RandomForest`, `HistGB`) are fitted on the **exact same 10 folds**.",
+        f"> **Protocol**: Official `upstream/digen` (`EpistasisLab/digen`) `digen.Benchmark.evaluate()` on all 40 HIBACHI generative binary classification datasets ({cite('digen2022')}) using each dataset's official `random_state` stratified 80/20 holdout split and official `auroc`, `auprc`, and `f1_score` metrics, compared 1:1 against all 8 tuned official ML baselines in `upstream/digen/digen/chartsdata.pkl` (200 Optuna trials each). Target operator set matches DIGEN's 12 primitives: `{ops_used}`.",
         "",
-        "### Measured Results (This Run)",
+        "### Official 9-Method Leaderboard (Identical 80/20 Splits via `digen.Benchmark.evaluate()`)",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Mean AUROC", "Mean AUPRC", "Mean Bal. Acc", "Mean Log-Loss", "Med AST", "Mean Time (s)"],
-            rows,
-            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ["Rank", "Classifier", "Datasets", "Mean AUROC", "Median AUROC", "Mean AUPRC", "Mean F1", "Mean AUROC Rank", "#1 Wins"],
+            lb_rows,
+            ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
-        "![DIGEN AUROC](figs/digen_auroc.png)",
-        "",
-        "### Published Literature Context (DIGEN)",
+        *gt_section,
+        *h2h_section,
+        *official_plots,
+        "### Published Official Reference Summary (`upstream/digen/digen/chartsdata.pkl`, All 40 Datasets)",
         "",
         md_table(
-            ["Published Method Family", "Key Finding in Original Paper", "Protocol", "Reference"],
+            ["Official Classifier", "Mean AUROC", "Mean AUPRC", "Mean F1", "Tuning Budget", "Reference"],
             DIGEN_PUBLISHED_TABLE,
-            ["---", "---", "---", "---"],
+            ["---", "---:", "---:", "---:", "---", "---"],
         ),
         "",
     ]
@@ -1432,7 +1628,7 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
     lines = [
         f"## PISR-1330 — Physics-Informed & Cross-Domain Symbolic Regression ({alg_label})",
         "",
-        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). Metric columns match the PISR paper 1-to-1: **Numerical** = held-out $R^2 > 0.99$; **Structural (SymPy Exact)** = pure SymPy symbolic equivalence $F(y,x)=0$ (zero numeric fallback); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column not reported in the PISR paper.",
+        f"> **Protocol**: Official `pisr-1330` fixed blind splits (`fit`=128, `rank`=32, held-out `score`=160) from pinned `upstream/pisr` across 1,330 tasks (978 physical-source incl. 797 core physics + 352 cross-domain) with official inference seeds `[11, 23, 37]` ({cite('pisr2026')}). **Numerical** ($R^2 > 0.99$) is 1-to-1 comparable with the PISR paper; **Structural (SymPy Exact proxy)** is an independent pure-SymPy symbolic identity check $F(y,x)=0$ (decoupled from numeric `nmse` thresholds and stricter than the PISR paper's manual/approximation assessments); **Joint** = both Numerical and Structural pass. **Exact Numeric** ($\\text{{NMSE}} < 10^{{-10}}$) is an extra diagnostic column.",
         "",
         "![PISR-1330 Recovery](figs/pisr_recovery.png)",
         "",
@@ -1446,7 +1642,7 @@ def section_pisr(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
         "",
         "### Published Literature Reference on PISR-1330 (Official Repository Table)",
         "",
-        "> Columns **Numerical**, **Structural (SymPy Exact)**, and **Joint** below correspond 1-to-1 to the same three columns in the Measured Results table above.",
+        "> **Numerical ($R^2 > 0.99$)** is directly 1-to-1 comparable with the table above; **Structural** and **Joint** in the published paper include manual/approximation assessments whereas the Measured Results table above uses strict pure-SymPy identity (`SymPy Exact proxy`).",
         "",
         md_table(
             ["Collection", "Published Method", "Numerical (R²>0.99)", "Structural (SymPy Exact)", "Joint (Num & Struct)", "Method Family", "Reference"],
@@ -1540,7 +1736,260 @@ def section_odebench(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
 
 
 def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]]:
+    out_dir = fig_dir.parent
+    alg_name = str(df["algorithm"].iloc[0])
+
+    bb_lb_path = out_dir / "srbench2025_blackbox_perfprof_leaderboard.csv"
+    bb_auc_path = out_dir / "srbench2025_blackbox_auc_by_dataset.csv"
+    fp_lb_path = out_dir / "srbench2025_firstprinciples_leaderboard.csv"
+    fp_opt_path = out_dir / "srbench2025_firstprinciples_pareto_optimal.csv"
+    fried_path = out_dir / "srbench2025_blackbox_friedman_ranks.csv"
+    wilc_path = out_dir / "srbench2025_blackbox_wilcoxon_summary.csv"
+
+    def _bold_target(name: str) -> str:
+        return f"**{name}**" if name == alg_name else name
+
+    lines = [
+        f"## SRBench 2.0 (2025) — Official Black-Box & First-Principles Evaluation ({cite('srbench2025')})",
+        "",
+        (
+            f"> **Protocol**: Executes official `upstream/srbench2025/experiment/evaluate_model.py` directly "
+            f"from pinned `cavalab/srbench@srbench_2025` on the exact 24 PMLB datasets (12 Black-Box + 12 "
+            f"First-Principles) × official `SEEDS[:30]` (`75/25` split, `max_train_samples=40000`, "
+            f"`scale_x=True`, `scale_y=True`, official SymPy `model_size` and `simplicity`). Target JSONs are "
+            f"collated with the official 25-method Git LFS `results.feather` files and evaluated directly by the "
+            f"official notebooks (`perfprof_plots.ipynb`, `firstprinciples_results.ipynb`, `blackbox_results.ipynb`, "
+            f"`statistical_comparisons.ipynb`)."
+        ),
+        "",
+    ]
+
+    bb_summary = ""
+    fp_summary = ""
+    best_ref = "-"
+    target_med_size = float("nan")
+
+    # 1. Official Black-Box Performance Profile AUC + Friedman Leaderboard (all 25+1 methods)
+    if bb_lb_path.exists():
+        bb_lb = pd.read_csv(bb_lb_path)
+        fried_map: dict[str, tuple[int, float]] = {}
+        if fried_path.exists():
+            fdf = pd.read_csv(fried_path)
+            for _, fr in fdf.iterrows():
+                fried_map[str(fr["algorithm"])] = (int(fr["rank"]), float(fr["friedman_avg_rank_r2"]))
+
+        t_bb = bb_lb[bb_lb["algorithm"] == alg_name]
+        partial_bb = ""
+        if not t_bb.empty and int(t_bb.iloc[0]["completed_runs"]) < 360:
+            n_done = int(t_bb.iloc[0]["completed_runs"])
+            n_ds = int(t_bb.iloc[0]["completed_datasets"])
+            partial_bb = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran `{n_done}/360` Black-Box runs (`{n_ds}/12` datasets); "
+                f"official Performance Profile `Mean AUC` and Friedman ranks penalize missing `(dataset, seed)` runs "
+                f"until a full 360-run sweep completes."
+            )
+
+        bb_rows = []
+        for _, r in bb_lb.iterrows():
+            a = str(r["algorithm"])
+            fr_info = fried_map.get(a)
+            fr_txt = f"#{fr_info[0]} ({fr_info[1]:.2f})" if fr_info else "-"
+            bb_rows.append(
+                [
+                    str(int(r["rank"])),
+                    _bold_target(a),
+                    fmt_num(r["mean_auc"], 4),
+                    fmt_num(r["median_auc"], 4),
+                    fmt_num(r["median_r2_zero"], 4),
+                    fmt_num(r["median_model_size"], 1),
+                    fmt_num(r["mean_time_s"], 1),
+                    fr_txt,
+                    str(int(r["completed_runs"])),
+                ]
+            )
+
+        lines.extend(
+            [
+                "### Black-Box Track — Official Performance Profile AUC & Friedman Leaderboard (`perfprof_plots.ipynb`)",
+                "",
+                *([] if not partial_bb else [partial_bb, ""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Mean AUC",
+                        "Med AUC",
+                        "Med $R^2_0$",
+                        "Med Size",
+                        "Mean Time (s)",
+                        "Friedman $R^2$ Rank",
+                        "Runs",
+                    ],
+                    bb_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+
+        # Pairwise Bonferroni-corrected Wilcoxon signed-rank summary
+        if wilc_path.exists():
+            wdf = pd.read_csv(wilc_path)
+            if not wdf.empty:
+                w_rows = [
+                    [
+                        _bold_target(str(r["target_algorithm"])),
+                        str(r["metric"]),
+                        f"{float(r['bonferroni_alpha']):.2e}",
+                        str(int(r["sig_wins"])),
+                        str(int(r["ties_ns"])),
+                        str(int(r["sig_losses"])),
+                        str(int(r["total_competitors"])),
+                    ]
+                    for _, r in wdf.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Pairwise Bonferroni-Corrected Wilcoxon Signed-Rank Summary (`statistical_comparisons.ipynb`)",
+                        "",
+                        md_table(
+                            ["Target", "Metric", "Bonferroni $\\alpha$", "Sig. Wins", "Ties (n.s.)", "Sig. Losses", "Competitors"],
+                            w_rows,
+                            ["---", "---", "---:", "---:", "---:", "---:", "---:"],
+                        ),
+                        "",
+                    ]
+                )
+
+        # Official Black-Box notebook figures
+        for fig_name, caption in (
+            ("srbench2025_bb_r2_perf_full.png", "SRBench 2.0 Official Black-Box Performance Profiles"),
+            ("srbench2025_bb_r2_AUC_tuning_with_sizes.png", "SRBench 2.0 Official Per-Dataset AUC & Model Size Heatmap"),
+            ("srbench2025_stats_critical_differences_r2_test.png", "SRBench 2.0 Official Conover-Friedman Critical Difference Diagram (R²)"),
+            ("srbench2025_stats_Pairwise_comparison_of_R2_Test_on_black-box_problems.png", "SRBench 2.0 Official Pairwise Wilcoxon Heatmap (R²)"),
+        ):
+            if (fig_dir / fig_name).exists():
+                lines.extend([f"![{caption}](figs/{fig_name})", ""])
+
+        # Per-dataset AUC snapshot (target + top 5 competitors)
+        if bb_auc_path.exists():
+            piv = pd.read_csv(bb_auc_path)
+            top_cols = [c for c in bb_lb["algorithm"].tolist()[:6] if c in piv.columns]
+            if alg_name in piv.columns and alg_name not in top_cols:
+                top_cols = [alg_name] + top_cols[:5]
+            if top_cols:
+                auc_rows = [
+                    [f"`{r['dataset']}`", *[fmt_num(r[c], 3) for c in top_cols]]
+                    for _, r in piv.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Per-Dataset Black-Box AUC (Target & Top Competitors)",
+                        "",
+                        md_table(
+                            ["Dataset", *[_bold_target(c) for c in top_cols]],
+                            auc_rows,
+                            ["---", *["---:"] * len(top_cols)],
+                        ),
+                        "",
+                    ]
+                )
+
+        other_bb = bb_lb[bb_lb["algorithm"] != alg_name]
+        if not other_bb.empty:
+            best_ref = f"BB: {other_bb.iloc[0]['algorithm']} (AUC {fmt_num(other_bb.iloc[0]['mean_auc'], 3)})"
+        if not t_bb.empty:
+            tr = t_bb.iloc[0]
+            bb_summary = f"BB #{int(tr['rank'])}/{len(bb_lb)} (AUC={fmt_num(tr['mean_auc'], 3)}, Med R²={fmt_num(tr['median_r2_zero'], 3)})"
+            target_med_size = float(tr["median_model_size"])
+
+    # 2. Official First-Principles Pareto Front & AUC Leaderboard
+    if fp_lb_path.exists():
+        fp_lb = pd.read_csv(fp_lb_path)
+        t_fp = fp_lb[fp_lb["algorithm"] == alg_name]
+        partial_fp = ""
+        if not t_fp.empty and int(t_fp.iloc[0]["completed_runs"]) < 360:
+            n_done = int(t_fp.iloc[0]["completed_runs"])
+            n_ds = int(t_fp.iloc[0]["completed_datasets"])
+            partial_fp = (
+                f"> **Smoke / Partial Run Note**: `{alg_name}` ran `{n_done}/360` First-Principles runs (`{n_ds}/12` datasets); "
+                f"Pareto Front 0 count and Mean AUC reflect only executed datasets."
+            )
+
+        fp_rows = [
+            [
+                str(int(r["rank"])),
+                _bold_target(str(r["algorithm"])),
+                f"{int(r['pareto_front0_count'])}/12",
+                f"{int(r['closest_to_gt_count'])}/12",
+                fmt_num(r["mean_auc"], 4),
+                fmt_num(r["median_r2_zero"], 4),
+                fmt_num(r["median_model_size"], 1),
+                fmt_num(r["mean_time_s"], 1),
+                str(int(r["completed_runs"])),
+            ]
+            for _, r in fp_lb.iterrows()
+        ]
+        lines.extend(
+            [
+                "### First-Principles Track — Official Pareto Front & AUC Leaderboard (`firstprinciples_results.ipynb`)",
+                "",
+                *([] if not partial_fp else [partial_fp, ""]),
+                md_table(
+                    [
+                        "Rank",
+                        "Algorithm",
+                        "Pareto Front 0",
+                        "Closest to GT",
+                        "Mean AUC",
+                        "Med $R^2_0$",
+                        "Med Size",
+                        "Mean Time (s)",
+                        "Runs",
+                    ],
+                    fp_rows,
+                    ["---:", "---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+                ),
+                "",
+            ]
+        )
+
+        fp_fig = fig_dir / "srbench2025_fp_pareto_facets_r2_zero_test_model_size.png"
+        if fp_fig.exists():
+            lines.extend([f"![SRBench 2.0 Official First-Principles Pareto Facets](figs/{fp_fig.name})", ""])
+
+        if fp_opt_path.exists():
+            opt_df = pd.read_csv(fp_opt_path).sort_values("dataset")
+            if not opt_df.empty:
+                opt_rows = [
+                    [
+                        f"`{str(r['dataset']).replace('first_principles_', '')}`",
+                        _bold_target(str(r["algorithm"])),
+                        fmt_num(r.get("r2_zero_test"), 4),
+                        fmt_num(r.get("model_size"), 1),
+                    ]
+                    for _, r in opt_df.iterrows()
+                ]
+                lines.extend(
+                    [
+                        "#### Official Closest-to-Ground-Truth Pareto Model per First-Principles Dataset",
+                        "",
+                        md_table(["Dataset", "Closest Pareto Algorithm", "$R^2_0$", "Model Size"], opt_rows, ["---", "---", "---:", "---:"]),
+                        "",
+                    ]
+                )
+
+        other_fp = fp_lb[fp_lb["algorithm"] != alg_name]
+        if not other_fp.empty:
+            fp_best = f"FP: {other_fp.iloc[0]['algorithm']} (PF0 {int(other_fp.iloc[0]['pareto_front0_count'])}/12)"
+            best_ref = f"{best_ref}; {fp_best}" if best_ref != "-" else fp_best
+        if not t_fp.empty:
+            tr = t_fp.iloc[0]
+            fp_summary = f"FP #{int(tr['rank'])}/{len(fp_lb)} (PF0={int(tr['pareto_front0_count'])}/12, AUC={fmt_num(tr['mean_auc'], 3)})"
+
+    # 3. Raw Target Run Summary (always included for direct verification / fallback if notebooks were skipped)
     ds = df.groupby(["track", "algorithm", "dataset"], as_index=False).mean(numeric_only=True)
+    size_col = "model_size" if "model_size" in ds.columns else "ast_length"
     agg = (
         ds.groupby(["track", "algorithm"], as_index=False)
         .agg(
@@ -1548,12 +1997,12 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
             med_r2=("r2_zero", "median"),
             mean_r2=("r2_zero", "mean"),
             med_nmse=("nmse", "median"),
-            ast=("ast_length", "median"),
+            size=(size_col, "median"),
             time_s=("fit_time_s", "mean"),
         )
         .sort_values(["track", "med_r2"], ascending=[True, False])
     )
-    rows = [
+    raw_rows = [
         [
             str(r["track"]),
             _bold_if_hroch(str(r["algorithm"])),
@@ -1561,59 +2010,48 @@ def section_srbench2025(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str]
             fmt_num(r["med_r2"], 4),
             fmt_num(r["mean_r2"], 4),
             fmt_num(r["med_nmse"], 4),
-            fmt_num(r["ast"], 1),
+            fmt_num(r["size"], 1),
             fmt_num(r["time_s"], 2),
         ]
         for _, r in agg.iterrows()
     ]
-
-    fig, ax = plt.subplots(figsize=(8.5, 4.5))
-    sns.boxplot(data=ds, x="track", y="r2_zero", hue="algorithm", ax=ax)
-    ax.set_title("SRBench 2.0 (2025) — Per-Dataset Test R² by Track")
-    ax.set_ylabel("Test R² (0-floored)")
-    _save_fig(fig, fig_dir / "srbench2025_r2.png")
-
-    t_mask = _target_mask(agg["algorithm"])
-    h_rows = agg[t_mask]
-    bb = h_rows[h_rows["track"] == "blackbox"]
-    fp = h_rows[h_rows["track"] == "first_principles"]
-    h_txt = (
-        f"BB Med R²={fmt_num(bb['med_r2'].iloc[0], 4) if len(bb) else '-'}, "
-        f"FP Med R²={fmt_num(fp['med_r2'].iloc[0], 4) if len(fp) else '-'}"
+    lines.extend(
+        [
+            f"### Target Raw Summary (`{alg_name}` via Official `evaluate_model.py`)",
+            "",
+            md_table(
+                ["Track", "Algorithm", "Datasets", "Median $R^2_0$", "Mean $R^2_0$", "Median NMSE", "Med SymPy Size", "Mean Time (s)"],
+                raw_rows,
+                ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ),
+            "",
+            "> Executed official SRBench 2.0 notebooks (`notebooks/perfprof_plots_executed.ipynb`, "
+            "`notebooks/firstprinciples_results_executed.ipynb`, `notebooks/blackbox_results_executed.ipynb`, "
+            "`notebooks/statistical_comparisons_executed.ipynb`) and raw official JSON outputs are archived with this report.",
+            "",
+        ]
     )
-    b_rows = agg[~t_mask]
-    best_b = b_rows.sort_values("med_r2", ascending=False).iloc[0] if len(b_rows) else None
-    b_txt = f"{best_b['algorithm']} ({best_b['track']} {fmt_num(best_b['med_r2'], 4)})" if best_b is not None else "-"
+
+    if not bb_summary and not fp_summary:
+        h_rows = agg[_target_mask(agg["algorithm"])]
+        bb = h_rows[h_rows["track"] == "blackbox"]
+        fp = h_rows[h_rows["track"] == "first_principles"]
+        h_txt = (
+            f"BB Med R²={fmt_num(bb['med_r2'].iloc[0], 4) if len(bb) else '-'}, "
+            f"FP Med R²={fmt_num(fp['med_r2'].iloc[0], 4) if len(fp) else '-'}"
+        )
+        target_med_size = float(h_rows["size"].median()) if len(h_rows) else float("nan")
+        if best_ref == "-":
+            best_ref = "Rils-Rols (BB AUC 0.630) / QLattice (FP PF0 8/12)"
+    else:
+        h_txt = "; ".join(p for p in (bb_summary, fp_summary) if p)
+
     exec_row = [
         "SRBench 2.0 (2025)",
         f"{int(df['dataset'].nunique())} ds ({int(df['seed'].nunique())} seeds)",
         h_txt,
-        b_txt,
-        fmt_num(h_rows["ast"].median() if len(h_rows) else float("nan"), 1),
-    ]
-    lines = [
-        "## SRBench 2.0 (2025) — Black-Box & Empirical First-Principles Tracks",
-        "",
-        f"> **Protocol**: Official 24 curated PMLB datasets (12 Black-Box + 12 First-Principles physics/astronomy) from `cavalab/srbench@srbench_2025` ({cite('srbench2025')}), evaluated over official SRBench fixed seeds (`SEEDS[:30]`, 75/25 split).",
-        "",
-        "![SRBench 2.0 R2](figs/srbench2025_r2.png)",
-        "",
-        "### Measured Results (This Run)",
-        "",
-        md_table(
-            ["Track", "Algorithm", "Datasets", "Median R²", "Mean R²", "Median NMSE", "Med AST", "Mean Time (s)"],
-            rows,
-            ["---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
-        ),
-        "",
-        "### Published Literature Context (SRBench 2025)",
-        "",
-        md_table(
-            ["Published Method", "Reported Strength", "Typical Complexity", "Protocol / Budget", "Reference"],
-            SRBENCH2025_PUBLISHED_TABLE,
-            ["---", "---", "---", "---", "---"],
-        ),
-        "",
+        best_ref,
+        fmt_num(target_med_size, 1),
     ]
     return "\n".join(lines), exec_row
 
@@ -1632,18 +2070,34 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
         )
         .sort_values("med_r2", ascending=False)
     )
-    rows = [
-        [
-            _bold_if_hroch(str(r["algorithm"])),
-            str(int(r["datasets"])),
-            fmt_num(r["med_r2"], 4),
-            fmt_num(r["mean_r2"], 4),
-            fmt_num(r["med_nrmse"], 4),
-            fmt_num(r["ast"], 1),
-            fmt_num(r["time_s"], 2),
-        ]
-        for _, r in agg.iterrows()
-    ]
+    # Surface raw catastrophic fold instability (R^2 < -1) and minimum raw R^2 per algorithm
+    raw_r2_col = "r2" if "r2" in df.columns else "r2_zero"
+    stab_map: dict[str, tuple[int, float]] = {}
+    for alg_k, sub_a in df.groupby("algorithm"):
+        r2v = pd.to_numeric(sub_a[raw_r2_col], errors="coerce")
+        fin = r2v[np.isfinite(r2v)]
+        cat_n = int((fin < -1.0).sum())
+        min_v = float(fin.min()) if len(fin) else float("nan")
+        stab_map[str(alg_k)] = (cat_n, min_v)
+
+    rows = []
+    for _, r in agg.iterrows():
+        alg_s = str(r["algorithm"])
+        cat_n, min_v = stab_map.get(alg_s, (0, float("nan")))
+        min_s = f"{min_v:.3g}" if np.isfinite(min_v) else "-"
+        rows.append(
+            [
+                _bold_if_hroch(alg_s),
+                str(int(r["datasets"])),
+                fmt_num(r["med_r2"], 4),
+                fmt_num(r["mean_r2"], 4),
+                min_s,
+                str(cat_n),
+                fmt_num(r["med_nrmse"], 4),
+                fmt_num(r["ast"], 1),
+                fmt_num(r["time_s"], 2),
+            ]
+        )
 
     fig, ax = plt.subplots(figsize=(8, max(3.5, 0.55 * len(agg))))
     order = agg["algorithm"].tolist()
@@ -1667,16 +2121,16 @@ def section_openml_ctr23(df: pd.DataFrame, fig_dir: Path) -> tuple[str, list[str
     lines = [
         "## OpenML-CTR23 — Curated Tabular Regression Suite (Study 353)",
         "",
-        f"> **Protocol**: 35 curated tabular regression datasets from OpenML Study 353 ({cite('openml_ctr23')}), 10-fold cross-validation (`random_state=42`) with in-fold median imputation & ordinal encoding. Evaluated on RMSE, Normalized RMSE, and $R^2$ alongside in-run Ridge, RandomForest, and HistGB.",
+        f"> **Protocol**: All 35 curated tabular regression datasets from OpenML Study 353 ({cite('openml_ctr23')}), evaluated under uniform 10-fold cross-validation (`random_state=42`) with leakage-free in-fold median imputation & ordinal encoding alongside matched in-run Ridge, RandomForest, and HistGB baselines. Note: official OpenML Study 353 uses heterogeneous task-specific resampling (10×10-fold CV / 10-fold CV / holdout); `Min Raw R²` and `Catastrophic (R²<-1)` are reported explicitly so `r2_zero` never masks fold-level extrapolation blowups.",
         "",
         "![OpenML-CTR23 R2](figs/openml_ctr23_r2.png)",
         "",
         "### Measured Results (This Run)",
         "",
         md_table(
-            ["Algorithm", "Datasets", "Median R²", "Mean R²", "Median NRMSE", "Med AST", "Mean Time (s)"],
+            ["Algorithm", "Datasets", "Median $R^2_0$", "Mean $R^2_0$", "Min Raw $R^2$", "Catastrophic ($R^2<-1$)", "Median NRMSE", "Med AST", "Mean Time (s)"],
             rows,
-            ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
         ),
         "",
         "### Published Literature Reference (OpenML-CTR23)",

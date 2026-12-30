@@ -232,7 +232,7 @@ def eval_paper(spec: dict, cache_dir: Path, time_limit: float, time_label: str, 
                 est.fit(xtr, y_tr)
                 fit_s = time.perf_counter() - t0
                 yp = est.predict(xte)
-            m = regression_metrics(y_te, yp)
+            m = regression_metrics(y_te, yp, y_train_mean=float(np.mean(y_tr)))
             ast_len = int(est.best_model_.ast_length) if hasattr(est, "best_model_") else float("nan")
             eq = est.best_model_.format_equation(screened_feats) if hasattr(est, "best_model_") else ""
             rows.append(

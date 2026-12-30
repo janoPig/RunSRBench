@@ -22,6 +22,24 @@ REBUILD_NATIVE="${4:-false}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+write_target_meta() {
+    local resolved_sha="${1:-}"
+    local meta_file
+    meta_file="$(dirname "$PYTHON_BIN")/../target_meta.json"
+    "$PYTHON_BIN" - "$meta_file" "$REPO_URL" "$COMMIT_REF" "$resolved_sha" <<'PYEOF'
+import datetime, json, pathlib, sys
+dst, repo, ref, sha = sys.argv[1:5]
+payload = {
+    "target_repo": repo,
+    "target_ref": ref,
+    "target_commit": sha or ref,
+    "installed_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+pathlib.Path(dst).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+print(f"==> Recorded target metadata: commit={payload['target_commit'][:12]} ref={ref} -> {dst}")
+PYEOF
+}
+
 if [[ "${REPO_URL,,}" == *"/hroch2"* ]]; then
     if [ -z "${HROCH2_TOKEN:-}" ]; then
         echo "ERROR: Secret HROCH2_TOKEN is not set. See README.md for setup instructions." >&2
@@ -132,6 +150,7 @@ PYEOF
 
     if [ "$REBUILD_NATIVE" != "true" ]; then
         if try_install_ci_wheel; then
+            write_target_meta "$RESOLVED_SHA"
             exit 0
         fi
         echo "==> No compatible prebuilt CI wheel found (requires Actions: Read-only token and completed CI run); falling back to quiet source build."
@@ -158,7 +177,8 @@ PYEOF
         git -C "$SRC_DIR" checkout -q --detach "$COMMIT_REF" >/dev/null 2>&1
     fi
 
-    CHECKED_SHA="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
+    FULL_CHECKED_SHA="$(git -C "$SRC_DIR" rev-parse HEAD)"
+    CHECKED_SHA="${FULL_CHECKED_SHA:0:12}"
     echo "==> Checked out source @ ${CHECKED_SHA}"
 
     build_native_so_quiet() {
@@ -201,7 +221,10 @@ PYEOF
             exit 1
         fi
     fi
+    write_target_meta "$FULL_CHECKED_SHA"
 else
     echo "==> Installing public repository ${REPO_URL}@${COMMIT_REF}"
+    PUB_SHA="$(git ls-remote "$REPO_URL" "$COMMIT_REF" 2>/dev/null | head -n 1 | awk '{print $1}' || true)"
     "$PYTHON_BIN" -m pip install --no-cache-dir "git+${REPO_URL}@${COMMIT_REF}"
+    write_target_meta "${PUB_SHA:-$COMMIT_REF}"
 fi

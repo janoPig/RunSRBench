@@ -1,4 +1,4 @@
-name: "Benchmark: SRBench 2.0 (2025 — 24 Datasets x 30 Seeds)"
+name: "Benchmark: SRBench 2.0 (2025 — Official cavalab/srbench@srbench_2025)"
 
 on:
   workflow_call:
@@ -70,7 +70,7 @@ on:
         type: string
         default: "{}"
       smoke_test:
-        description: Quick verification on a minimal subset of datasets/folds
+        description: Quick verification on a minimal subset of datasets/seeds
         required: false
         type: boolean
         default: false
@@ -96,6 +96,14 @@ jobs:
       - uses: actions/checkout@v4
         timeout-minutes: 3
 
+      - name: Init upstream/srbench2025 submodule (without LFS smudge)
+        timeout-minutes: 5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          git submodule update --init --depth 1 upstream/srbench2025 \
+            || git submodule update --init upstream/srbench2025
+
       - name: Plan benchmark run
         id: plan
         run: |
@@ -109,7 +117,7 @@ jobs:
           fi
           SHARD_LIST="$(python3 -c 'import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))' "${N_SHARDS}")"
           echo "num_shards=${N_SHARDS}" >> "$GITHUB_OUTPUT"
-          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT" 
+          echo "shard_list=${SHARD_LIST}" >> "$GITHUB_OUTPUT"
 
       - id: setup-python
         uses: actions/setup-python@v5
@@ -148,20 +156,36 @@ jobs:
           mv "${RUNNER_TEMP}/pmlb_master" /home/runner/work/srbench_cache/pmlb
           rm -f "${RUNNER_TEMP}/pmlb_master.zip"
 
-      - name: Cache SRBench 2025 First-Principles datasets
+      - name: Cache SRBench 2025 datasets
         id: cache-srbench2025-fp
         uses: actions/cache@v4
         with:
           path: ${{ env.CACHE_ROOT }}/srbench2025_fp
           key: srbench2025-fp-${{ env.CACHE_VERSION }}
 
-      - name: Prefetch SRBench 2025 First-Principles PMLB datasets
+      - name: Prefetch SRBench 2025 PMLB datasets
         if: steps.cache-srbench2025-fp.outputs.cache-hit != 'true'
         run: |
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srbench2025.py \
             --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
             --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
             --prefetch-only
+
+      - name: Cache official SRBench 2.0 25-method feather results
+        id: cache-srbench2025-feathers
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_feathers
+          key: srbench2025-feathers-dc3f6da-${{ env.CACHE_VERSION }}
+
+      - name: Prefetch official SRBench 2.0 Git LFS feather results
+        if: steps.cache-srbench2025-feathers.outputs.cache-hit != 'true'
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/eval_srbench2025_notebooks.py \
+            --upstream-dir "upstream/srbench2025" \
+            --feather-cache-dir "${CACHE_ROOT}/srbench2025_feathers" \
+            --out-dir "${RUNNER_TEMP}/prefetch_unused" \
+            --prefetch-feathers-only
 
   run:
     needs: prepare
@@ -173,6 +197,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
+      - name: Init upstream/srbench2025 submodule (without LFS smudge)
+        timeout-minutes: 5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          git submodule update --init --depth 1 upstream/srbench2025 \
+            || git submodule update --init upstream/srbench2025
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -198,7 +229,7 @@ jobs:
         run: |
           chmod +x scripts/install_target_repo.sh
           ./scripts/install_target_repo.sh "${{ inputs.repository }}" "${{ inputs.commit }}" "${CACHE_ROOT}/venv/bin/python" "${{ inputs.rebuild_native }}"
-      - name: Run srbench2025 benchmark
+      - name: Run official SRBench 2.0 evaluate_model.py benchmark
         env:
           HROCH2_PARAMS_JSON: ${{ inputs.extra_params }}
           OMP_NUM_THREADS: "1"
@@ -207,15 +238,18 @@ jobs:
         run: |
           SMOKE_FLAG="${{ inputs.smoke_test && '--smoke' || '' }}"
           "${CACHE_ROOT}/venv/bin/python" benchmarks/bench_srbench2025.py \
+            --upstream-dir "upstream/srbench2025" \
             --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
             --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
             --time-limit "${{ inputs.time_limit }}" \
             --n-seeds 30 \
+            --max-train 40000 \
             --shard "${{ matrix.shard }}" \
             --num-shards "${{ needs.prepare.outputs.num_shards }}" \
             --n-jobs "$(nproc --all)" \
             ${SMOKE_FLAG} \
-            --out "${RUNNER_TEMP}/out/srbench2025_s${{ matrix.shard }}.csv"
+            --out "${RUNNER_TEMP}/out/srbench2025_s${{ matrix.shard }}.csv" \
+            --results-dir "${RUNNER_TEMP}/out/srbench2025_json"
       - uses: actions/upload-artifact@v4
         with:
           name: bench_srbench2025_s${{ matrix.shard }}
@@ -229,6 +263,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
+      - name: Init upstream/srbench2025 submodule (without LFS smudge)
+        timeout-minutes: 5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          git submodule update --init --depth 1 upstream/srbench2025 \
+            || git submodule update --init upstream/srbench2025
       - id: setup-python
         uses: actions/setup-python@v5
         with:
@@ -238,11 +279,33 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/venv
           key: bench-venv-py${{ steps.setup-python.outputs.python-version }}-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}
           fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/work/srbench_cache/pmlb
+          key: pmlb-v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_fp
+          key: srbench2025-fp-${{ env.CACHE_VERSION }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_ROOT }}/srbench2025_feathers
+          key: srbench2025-feathers-dc3f6da-${{ env.CACHE_VERSION }}
+          fail-on-cache-miss: true
       - uses: actions/download-artifact@v4
         with:
           pattern: bench_srbench2025*
           merge-multiple: true
           path: ${{ runner.temp }}/all_raw
+      - name: Collate target JSONs with official 25-method feathers & run official SRBench 2.0 notebooks
+        run: |
+          "${CACHE_ROOT}/venv/bin/python" scripts/eval_srbench2025_notebooks.py \
+            --upstream-dir "upstream/srbench2025" \
+            --feather-cache-dir "${CACHE_ROOT}/srbench2025_feathers" \
+            --results-dir "${RUNNER_TEMP}/all_raw" \
+            --pmlb-dir "/home/runner/work/srbench_cache/pmlb" \
+            --fp-cache-dir "${CACHE_ROOT}/srbench2025_fp" \
+            --out-dir "${RUNNER_TEMP}/report"
       - name: Generate srbench2025 Markdown report, plots, and Job Summary
         run: |
           "${CACHE_ROOT}/venv/bin/python" benchmarks/generate_report.py \
@@ -250,7 +313,6 @@ jobs:
             --out-dir "${RUNNER_TEMP}/report" \
             --label "${{ needs.prepare.outputs.time_label }} @ ${{ inputs.commit }}" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
-          cp postprocessing/benchmarks_report.ipynb "${RUNNER_TEMP}/report/benchmarks_report.ipynb"
       - uses: actions/upload-artifact@v4
         with:
           name: report_srbench2025_${{ needs.prepare.outputs.time_label }}

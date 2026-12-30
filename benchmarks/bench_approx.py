@@ -97,7 +97,7 @@ def eval_approx_task(
         fit_s = time.perf_counter() - t0
         yp_te = reg.predict(x_te)
 
-    m = regression_metrics(y_te, yp_te)
+    m = regression_metrics(y_te, yp_te, y_train_mean=float(np.mean(y_tr)))
     return {
         "suite": "approx",
         "algorithm": f"HROCH2_{time_label}",

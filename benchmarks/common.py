@@ -43,6 +43,19 @@ def sympy_locals_for_hroch(n_features: int) -> dict[str, Any]:
             "min": sp.Min,
             "floor": sp.floor,
             "ceil": sp.ceiling,
+            "lt": lambda a, b: sp.Piecewise((sp.Integer(1), a < b), (sp.Integer(0), True)),
+            "gt": lambda a, b: sp.Piecewise((sp.Integer(1), a > b), (sp.Integer(0), True)),
+            "lte": lambda a, b: sp.Piecewise((sp.Integer(1), a <= b), (sp.Integer(0), True)),
+            "gte": lambda a, b: sp.Piecewise((sp.Integer(1), a >= b), (sp.Integer(0), True)),
+            "f_and": lambda a, b: a * b,
+            "f_or": lambda a, b: a + b - a * b,
+            "f_xor": lambda a, b: a + b - sp.Integer(2) * a * b,
+            "f_impl": lambda a, b: sp.Integer(1) - a + a * b,
+            "f_not": lambda a: sp.Integer(1) - a,
+            "f_nand": lambda a, b: sp.Integer(1) - a * b,
+            "f_nor": lambda a, b: sp.Integer(1) - a - b + a * b,
+            "f_nxor": lambda a, b: sp.Integer(1) - a - b + sp.Integer(2) * a * b,
+            "f_nimpl": lambda a, b: a * (sp.Integer(1) - b),
             "arcsin": sp.asin,
             "arccos": sp.acos,
             "arctan": sp.atan,
@@ -127,13 +140,43 @@ def safe_download(url: str, dst: Path, force: bool = False, timeout: int = 60) -
     raise RuntimeError(f"Failed to download {url}: {last_err}")
 
 
-def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+def regression_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    y_train_mean: float | None = None,
+) -> dict[str, float]:
+    """Compute regression metrics without test-target leakage.
+
+    Non-finite predictions are NEVER replaced with `mean(y_true)`. If `y_train_mean` is
+    provided, non-finite predictions fall back to that train-only constant (while recording
+    `nonfinite_preds > 0` for audit visibility). Otherwise, any non-finite prediction yields
+    `r2=nan`, `r2_zero=0.0`, and `inf` error metrics.
+    """
     import numpy as np
     from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
     yt = np.asarray(y_true, dtype=np.float64).ravel()
-    yp = np.asarray(y_pred, dtype=np.float64).ravel()
-    yp = np.where(np.isfinite(yp), yp, float(np.nanmean(yt)))
+    yp_raw = np.asarray(y_pred, dtype=np.float64).ravel()
+    finite_mask = np.isfinite(yp_raw)
+    nonfinite_preds = int(np.sum(~finite_mask))
+
+    if nonfinite_preds > 0:
+        if y_train_mean is not None and math.isfinite(float(y_train_mean)):
+            yp = np.where(finite_mask, yp_raw, float(y_train_mean))
+        else:
+            return {
+                "r2": float("nan"),
+                "r2_zero": 0.0,
+                "rmse": float("inf"),
+                "mae": float("inf"),
+                "mare": float("inf"),
+                "max_error": float("inf"),
+                "nonfinite_preds": nonfinite_preds,
+            }
+    else:
+        yp = yp_raw
+
     mse = float(mean_squared_error(yt, yp))
     rmse = float(math.sqrt(max(mse, 0.0)))
     mae = float(mean_absolute_error(yt, yp))
@@ -143,11 +186,12 @@ def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, floa
     mare = float(np.mean(np.abs(yt - yp) / denom))
     return {
         "r2": r2,
-        "r2_zero": max(0.0, r2),
+        "r2_zero": max(0.0, r2) if math.isfinite(r2) else 0.0,
         "rmse": rmse,
         "mae": mae,
         "mare": mare,
         "max_error": max_err,
+        "nonfinite_preds": nonfinite_preds,
     }
 
 
@@ -266,10 +310,44 @@ def sympy_timeout(seconds: int = 5):
         signal.signal(signal.SIGALRM, prev_handler)
 
 
+def load_target_meta() -> dict[str, str]:
+    """Load exact target regressor repository/ref/SHA recorded by `scripts/install_target_repo.sh`."""
+    import sys
+
+    env_sha = os.environ.get("HROCH2_TARGET_COMMIT", "").strip()
+    env_ref = os.environ.get("HROCH2_TARGET_REF", "").strip()
+    # Use sys.prefix (NOT sys.executable.resolve()) so Linux venv symlinks resolve inside the venv root.
+    candidates = [
+        Path(sys.prefix) / "target_meta.json",
+        Path(sys.executable).parent.parent / "target_meta.json",
+    ]
+    for meta_path in candidates:
+        if meta_path.exists():
+            try:
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {
+                        "target_commit": str(data.get("target_commit", env_sha) or env_sha),
+                        "target_ref": str(data.get("target_ref", env_ref) or env_ref),
+                    }
+            except Exception:
+                pass
+    if env_sha or env_ref:
+        return {"target_commit": env_sha, "target_ref": env_ref}
+    return {}
+
+
 def save_records(records: list[dict[str, Any]], out_path: Path) -> None:
     import pandas as pd
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    meta = load_target_meta()
+    if meta:
+        for rec in records:
+            if "target_commit" not in rec and meta.get("target_commit"):
+                rec["target_commit"] = meta["target_commit"]
+            if "target_ref" not in rec and meta.get("target_ref"):
+                rec["target_ref"] = meta["target_ref"]
     df = pd.DataFrame.from_records(records)
     if out_path.suffix == ".feather":
         df.to_feather(out_path)

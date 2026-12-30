@@ -196,3 +196,49 @@ def test_generate_report_writes_audit_bundle_and_tier_badges(tmp_path: Path):
         }
     }
     assert "UNAUDITED" in render_provenance_markdown(fake_manifest).upper()
+
+
+def test_regression_metrics_zero_test_mean_leakage():
+    import math
+    import numpy as np
+    from benchmarks.common import regression_metrics
+
+    y_te = np.array([10.0, 20.0, 30.0])
+    yp_bad = np.array([np.nan, np.inf, -np.inf])
+
+    # Without y_train_mean, non-finite predictions must NOT fall back to mean(y_te)!
+    m_none = regression_metrics(y_te, yp_bad)
+    assert m_none["nonfinite_preds"] == 3
+    assert math.isnan(m_none["r2"])
+    assert math.isinf(m_none["rmse"])
+
+    # With y_train_mean=-100.0, must substitute -100.0 (not mean(y_te)=20.0), giving negative R^2!
+    m_tr = regression_metrics(y_te, yp_bad, y_train_mean=-100.0)
+    assert m_tr["nonfinite_preds"] == 3
+    assert m_tr["r2"] < -100.0
+
+
+def test_dynamic_audit_completeness_parity_sha_and_catastrophic():
+    from benchmarks.audit import collect_provenance, render_provenance_markdown
+
+    # Unequal baseline counts (parity mismatch), mixed target SHAs, partial scope, and catastrophic R^2
+    df_bad = pd.DataFrame(
+        [
+            {"dataset": "diamonds", "algorithm": "HROCH2_10s", "fold": 0, "r2": 0.95, "r2_zero": 0.95, "fit_time_s": 1.0, "target_commit": "aaaa1111bbbb2222cccc3333dddd4444eeee5555"},
+            {"dataset": "diamonds", "algorithm": "HROCH2_10s", "fold": 1, "r2": -2.29e19, "r2_zero": 0.0, "fit_time_s": 1.0, "target_commit": "ffff9999eeee8888dddd7777cccc6666bbbb5555"},
+            {"dataset": "diamonds", "algorithm": "RandomForest", "fold": 0, "r2": 0.97, "r2_zero": 0.97, "fit_time_s": 0.5, "target_commit": "aaaa1111bbbb2222cccc3333dddd4444eeee5555"},
+        ]
+    )
+    manifest = collect_provenance({"openml_ctr23": df_bad}, label="audit_test")
+    st = manifest["suites"]["openml_ctr23"]
+    assert st["complete"] is False
+    assert st["parity_ok"] is False
+    assert st["catastrophic_r2_lt_neg1"] == 1
+    assert st["min_r2"] < -1e19
+    assert manifest["mixed_target_commits"] is True
+
+    md = render_provenance_markdown(manifest)
+    assert "CRITICAL PROVENANCE WARNING" in md
+    assert "PARITY WARNING" in md
+    assert "COMPLETENESS NOTICE" in md
+    assert "aaaa1111bbbb" in md and "ffff9999eeee" in md
